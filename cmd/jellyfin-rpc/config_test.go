@@ -122,4 +122,11 @@ func TestV21ConfigFields(t *testing.T) {
 	if len(cfg.Jellyfin.WhitelistDevices) != 1 || len(cfg.Jellyfin.Blacklist.Devices) != 1 {
 		t.Fatalf("unexpected device filters: white=%v black=%v", cfg.Jellyfin.WhitelistDevices, cfg.Jellyfin.Blacklist.Devices)
 	}
+	if !cfg.Jellyfin.Realtime {
+		t.Fatal("expected jellyfin.realtime default to be true")
+	}
+	cfgOff, err := ParseConfig([]byte(`{"jellyfin":{"url":"http://localhost:8096","api_key":"k","username":"u","realtime":false}}`))
+	if err != nil || cfgOff.Jellyfin.Realtime {
+		t.Fatalf("expected jellyfin.realtime=false, got %v (err=%v)", cfgOff.Jellyfin.Realtime, err)
+	}
 }

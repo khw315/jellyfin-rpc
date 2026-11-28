@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -217,6 +218,16 @@ func runCheck(confPath string) int {
 		fmt.Printf("[OK]   Jellyfin API reachable (%d active sessions)\n", len(sessions))
 	}
 
+	if conf.Jellyfin.Realtime {
+		if watcher, err := jellyfinrpc.NewWebSocketWatcher(conf.Jellyfin.URL, conf.Jellyfin.APIKey, conf.Jellyfin.SelfSignedCert); err != nil {
+			fmt.Printf("[WARN] Jellyfin WebSocket init failed (will use HTTP polling): %v\n", err)
+		} else if err := watcher.Probe(context.Background()); err != nil {
+			fmt.Printf("[WARN] Jellyfin WebSocket unreachable (will fall back to HTTP polling): %v\n", err)
+		} else {
+			fmt.Printf("[OK]   Jellyfin WebSocket reachable (/socket real-time mode)\n")
+		}
+	}
+
 	ipc := discordipc.NewClient(appIDOf(conf))
 	if err := ipc.Connect(); err != nil {
 		fmt.Printf("[FAIL] Discord IPC: %v\n", err)
@@ -237,6 +248,31 @@ func fileModTime(path string) time.Time {
 		return fi.ModTime()
 	}
 	return time.Time{}
+}
+
+func startWSWatcher(parent context.Context, conf Config, wsCh chan []jellyfinrpc.RawSession, connected *atomic.Bool) context.CancelFunc {
+	connected.Store(false)
+	if !conf.Jellyfin.Realtime {
+		return func() {}
+	}
+	watcher, err := jellyfinrpc.NewWebSocketWatcher(conf.Jellyfin.URL, conf.Jellyfin.APIKey, conf.Jellyfin.SelfSignedCert)
+	if err != nil {
+		slog.Warn("Could not initialize Jellyfin WebSocket watcher; using HTTP polling", "err", err)
+		return func() {}
+	}
+	wsCtx, cancel := context.WithCancel(parent)
+	go watcher.Run(wsCtx, func(sessions []jellyfinrpc.RawSession) {
+		// Always keep the latest snapshot without blocking the WebSocket reader.
+		select {
+		case <-wsCh:
+		default:
+		}
+		select {
+		case wsCh <- sessions:
+		default:
+		}
+	}, connected.Store)
+	return cancel
 }
 
 func main() {
@@ -309,7 +345,36 @@ func main() {
 	updateTicker := time.NewTicker(24 * time.Hour)
 	defer updateTicker.Stop()
 
+	wsCh := make(chan []jellyfinrpc.RawSession, 1)
+	var wsConnected atomic.Bool
+	wsCancel := startWSWatcher(ctx, conf, wsCh, &wsConnected)
+	defer func() { wsCancel() }()
+
 	var currentlyPlaying string
+	handleActivity := func(activity string, err error) bool {
+		if err != nil {
+			if errors.Is(err, jellyfinrpc.ErrContentBlacklist) {
+				slog.Debug(err.Error())
+				return true
+			}
+			slog.Error(err.Error())
+			if err := retryWithBackoff(ctx, "reconnect", client.Reconnect); err != nil {
+				return false
+			}
+			slog.Info("Reconnected!")
+			return true
+		}
+		if activity == "" && currentlyPlaying != "" {
+			_ = client.ClearActivity()
+			slog.Info("Cleared activity")
+			currentlyPlaying = ""
+		} else if activity != currentlyPlaying {
+			currentlyPlaying = activity
+			slog.Info(currentlyPlaying)
+		}
+		return true
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -319,6 +384,11 @@ func main() {
 			if latest := checkLatestVersion(latestUpdate); latest != "" {
 				latestUpdate = latest
 				client.SetUpdateVersion(latestUpdate)
+			}
+		case sessions := <-wsCh:
+			activity, _, err := client.SetActivityFromSessions(sessions)
+			if !handleActivity(activity, err) {
+				return
 			}
 		case <-ticker.C:
 			// Hot-reload config if main.json modification time changed.
@@ -343,34 +413,22 @@ func main() {
 							}
 							currentAppID = newAppID
 						}
+						wsCancel()
+						conf = newConf
 						client = newClient
 						currentlyPlaying = ""
+						wsCancel = startWSWatcher(ctx, conf, wsCh, &wsConnected)
 						slog.Info("Config reloaded", "path", confPath)
 					}
 				}
 			}
 
-			activity, err := client.SetActivity()
-			if err != nil {
-				if errors.Is(err, jellyfinrpc.ErrContentBlacklist) {
-					slog.Debug(err.Error())
-					continue
-				}
-				slog.Error(err.Error())
-				if err := retryWithBackoff(ctx, "reconnect", client.Reconnect); err != nil {
+			// When WebSocket is connected, real-time pushes handle updates; fall back to HTTP polling otherwise.
+			if !wsConnected.Load() {
+				activity, err := client.SetActivity()
+				if !handleActivity(activity, err) {
 					return
 				}
-				slog.Info("Reconnected!")
-				continue
-			}
-
-			if activity == "" && currentlyPlaying != "" {
-				_ = client.ClearActivity()
-				slog.Info("Cleared activity")
-				currentlyPlaying = ""
-			} else if activity != currentlyPlaying {
-				currentlyPlaying = activity
-				slog.Info(currentlyPlaying)
 			}
 		}
 	}

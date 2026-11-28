@@ -30,6 +30,7 @@ type JellyfinConfig struct {
 	Episodes         DisplayConfig
 	Blacklist        BlacklistConfig
 	WhitelistDevices []string
+	Realtime         bool
 	SelfSignedCert   bool
 	ShowSimple       bool
 	AppendPrefix     bool
@@ -96,6 +97,7 @@ type rawJellyfin struct {
 	Episodes         *rawDisplayOptions `json:"episodes"`
 	Blacklist        *rawBlacklist      `json:"blacklist"`
 	WhitelistDevices []string           `json:"whitelist_devices"`
+	Realtime         *bool              `json:"realtime"`
 	SelfSignedCert   *bool              `json:"self_signed_cert"`
 	ShowSimple       *bool              `json:"show_simple"`
 	AppendPrefix     *bool              `json:"append_prefix"`
@@ -235,6 +237,7 @@ func ParseConfig(data []byte) (Config, error) {
 			Movies:           parseDisplayConfig(raw.Jellyfin.Movies),
 			Episodes:         parseDisplayConfig(raw.Jellyfin.Episodes),
 			WhitelistDevices: raw.Jellyfin.WhitelistDevices,
+			Realtime:         boolOr(raw.Jellyfin.Realtime, true),
 			SelfSignedCert:   boolOr(raw.Jellyfin.SelfSignedCert, false),
 			ShowSimple:       boolOr(raw.Jellyfin.ShowSimple, false),
 			AppendPrefix:     boolOr(raw.Jellyfin.AppendPrefix, false),

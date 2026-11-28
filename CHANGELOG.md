@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-11-28
+
+### Added
+
+- Periodic 24-hour GitHub update checker with SemVer comparison (`isNewerVersion`) alongside startup check.
+- Automatic update notice in the Discord artwork hover tooltip (`large_text`) when a newer release is available, preserved across `main.json` hot-reloads.
+- Fast-path `--update` (`-u`) flag in `scripts/installer.py` to update the binary and restart the existing background service without modifying `main.json` or reinstalling WinSW.
+- Updating guides in `README.md` and `INSTALLATIONS.md`, plus repository `AGENTS.md`.
+
 ## [2.1.0] - 2026-11-28
 
 ### Added
@@ -43,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
 
-[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.1.0...HEAD
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/khw315/jellyfin-rpc/compare/1.3.5...v2.0.0

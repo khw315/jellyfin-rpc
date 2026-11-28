@@ -2,4 +2,4 @@
 
 package main
 
-func checkForUpdates() {}
+func checkLatestVersion(_ string) string { return "" }

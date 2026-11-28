@@ -362,3 +362,51 @@ func TestDeviceFilterAndGlobalStatusType(t *testing.T) {
 		t.Fatalf("expected global StatusDisplayDetails on Book, got %+v", pres.lastActivity)
 	}
 }
+
+func TestUpdateVersionHoverText(t *testing.T) {
+	pos := int64(100_000_000)
+	run := int64(1_000_000_000)
+	src := &mockSource{
+		sessions: []RawSession{{
+			UserName:       "alice",
+			NowPlayingItem: &NowPlayingItem{Name: "Inception", MediaType: MediaTypeMovie, ID: "m1", RunTimeTicks: &run},
+			PlayState:      &PlayState{PositionTicks: &pos},
+		}},
+	}
+	pres := &mockPresence{}
+	client, err := NewClientBuilder().
+		Username("alice").
+		UpdateVersion("9.9.9").
+		WithSource(src).
+		WithPresence(pres).
+		Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if _, err := client.SetActivity(); err != nil {
+		t.Fatalf("SetActivity: %v", err)
+	}
+	wantDefault := "Jellyfin-RPC v" + Version + " — Update v9.9.9 available"
+	if pres.lastActivity.Assets.LargeText != wantDefault {
+		t.Fatalf("got large_text=%q, want %q", pres.lastActivity.Assets.LargeText, wantDefault)
+	}
+
+	// Custom image_text appends update notice in parentheses
+	customImg := "Studio A"
+	client2, err := NewClientBuilder().
+		Username("alice").
+		MoviesDisplay(DisplayFormat{ImageText: &customImg}).
+		WithSource(src).
+		WithPresence(pres).
+		Build()
+	if err != nil {
+		t.Fatalf("Build2: %v", err)
+	}
+	client2.SetUpdateVersion("9.9.9")
+	if _, err := client2.SetActivity(); err != nil {
+		t.Fatalf("SetActivity2: %v", err)
+	}
+	if pres.lastActivity.Assets.LargeText != "Studio A (Update v9.9.9 available)" {
+		t.Fatalf("got custom large_text=%q", pres.lastActivity.Assets.LargeText)
+	}
+}

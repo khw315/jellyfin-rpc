@@ -43,6 +43,7 @@ type Client struct {
 	pausedSince      time.Time
 	imageHost        ImageHost // nil when images are disabled
 	largeImageText   string
+	updateVersion    string
 	now              func() time.Time
 }
 
@@ -83,6 +84,9 @@ func (c *Client) ClearActivity() error { return c.presence.ClearActivity() }
 
 // Presence returns the underlying PresenceSender (useful for preserving IPC across config reloads).
 func (c *Client) Presence() PresenceSender { return c.presence }
+
+// SetUpdateVersion sets a newer available version string (e.g. "2.2.0") to show in Discord hover text.
+func (c *Client) SetUpdateVersion(v string) { c.updateVersion = v }
 
 // SetActivity polls Jellyfin and updates Discord Rich Presence.
 // Returns an empty string when nothing should be displayed (idle or paused with show_paused=false / timeout exceeded).
@@ -149,6 +153,14 @@ func (c *Client) SetActivity() (string, error) {
 			imageText = c.largeImageText
 		} else {
 			imageText = "Jellyfin-RPC v" + Version
+		}
+	}
+	if c.updateVersion != "" {
+		defaultText := "Jellyfin-RPC v" + Version
+		if imageText == defaultText {
+			imageText = fmt.Sprintf("%s — Update v%s available", defaultText, c.updateVersion)
+		} else {
+			imageText = fmt.Sprintf("%s (Update v%s available)", imageText, c.updateVersion)
 		}
 	}
 	assets.LargeText = clampDiscordText(imageText)
@@ -294,6 +306,7 @@ type ClientBuilder struct {
 	useLitterbox        bool
 	litterboxCachePath  string
 	largeImageText      string
+	updateVersion       string
 	processImages       bool
 	imageSize           *uint32
 	imageBackground     bool
@@ -344,6 +357,7 @@ func (b *ClientBuilder) ImageBackground(v bool) *ClientBuilder            { b.im
 func (b *ClientBuilder) ImageBackgroundBlur(v float32) *ClientBuilder     { b.imageBackgroundBlur = v; return b }
 func (b *ClientBuilder) ImageCornerRadius(v *float32) *ClientBuilder      { b.imageCornerRadius = v; return b }
 func (b *ClientBuilder) LargeImageText(v string) *ClientBuilder           { b.largeImageText = v; return b }
+func (b *ClientBuilder) UpdateVersion(v string) *ClientBuilder            { b.updateVersion = v; return b }
 func (b *ClientBuilder) WithPresence(p PresenceSender) *ClientBuilder     { b.presence = p; return b }
 func (b *ClientBuilder) WithSource(s SessionSource) *ClientBuilder        { b.source = s; return b }
 func (b *ClientBuilder) WithImageHost(h ImageHost) *ClientBuilder         { b.imageHost = h; return b }
@@ -451,6 +465,7 @@ func (b *ClientBuilder) Build() (*Client, error) {
 		pauseTimeout:     b.pauseTimeout,
 		imageHost:        host,
 		largeImageText:   b.largeImageText,
+		updateVersion:    b.updateVersion,
 		now:              time.Now,
 	}, nil
 }

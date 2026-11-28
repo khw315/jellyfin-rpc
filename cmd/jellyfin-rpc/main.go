@@ -104,7 +104,7 @@ func appIDOf(conf Config) string {
 	return "1053747938519679018"
 }
 
-func buildClient(conf Config, urlsPath string, existingPresence jellyfinrpc.PresenceSender) (*jellyfinrpc.Client, error) {
+func buildClient(conf Config, urlsPath string, existingPresence jellyfinrpc.PresenceSender, updateVersion string) (*jellyfinrpc.Client, error) {
 	builder := jellyfinrpc.NewClientBuilder().
 		APIKey(conf.Jellyfin.APIKey).
 		URL(conf.Jellyfin.URL).
@@ -122,6 +122,7 @@ func buildClient(conf Config, urlsPath string, existingPresence jellyfinrpc.Pres
 		ImageBackgroundBlur(conf.Images.BgBlur).
 		ImageCornerRadius(conf.Images.CornerRadius).
 		LargeImageText("Jellyfin-RPC v" + jellyfinrpc.Version).
+		UpdateVersion(updateVersion).
 		ImgurURLsPath(urlsPath).
 		CatboxURLsPath(urlsPath).
 		LitterboxURLsPath(urlsPath)
@@ -261,7 +262,7 @@ func main() {
 
 	initLogger(args.logLevel)
 	slog.Info("Initializing Jellyfin-RPC")
-	checkForUpdates()
+	latestUpdate := checkLatestVersion("")
 
 	conf, err := LoadConfig(confPath)
 	if err != nil {
@@ -281,7 +282,7 @@ func main() {
 		}
 	}
 
-	client, err := buildClient(conf, urlsPath, nil)
+	client, err := buildClient(conf, urlsPath, nil, latestUpdate)
 	if err != nil {
 		slog.Error("Failed to build client", "err", err)
 		os.Exit(1)
@@ -305,12 +306,20 @@ func main() {
 	ticker := time.NewTicker(waitDur)
 	defer ticker.Stop()
 
+	updateTicker := time.NewTicker(24 * time.Hour)
+	defer updateTicker.Stop()
+
 	var currentlyPlaying string
 	for {
 		select {
 		case <-ctx.Done():
 			slog.Info("Shutting down Jellyfin-RPC")
 			return
+		case <-updateTicker.C:
+			if latest := checkLatestVersion(latestUpdate); latest != "" {
+				latestUpdate = latest
+				client.SetUpdateVersion(latestUpdate)
+			}
 		case <-ticker.C:
 			// Hot-reload config if main.json modification time changed.
 			if mt := fileModTime(confPath); !mt.IsZero() && !mt.Equal(lastModTime) {
@@ -323,7 +332,7 @@ func main() {
 					if newAppID == currentAppID {
 						reuse = client.Presence()
 					}
-					if newClient, err := buildClient(newConf, urlsPath, reuse); err != nil {
+					if newClient, err := buildClient(newConf, urlsPath, reuse, latestUpdate); err != nil {
 						slog.Warn("Failed to rebuild client from updated config", "err", err)
 					} else {
 						if reuse == nil {

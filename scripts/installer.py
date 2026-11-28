@@ -49,6 +49,17 @@ def split_csv(raw: str) -> list[str] | None:
     return items if items else None
 
 
+def choose_status_display_type() -> str:
+    valid = {"name", "state", "details"}
+    while True:
+        choice = input("Status display type under profile name (name/state/details) [Default: details]: ").strip().lower()
+        if choice == "":
+            return "details"
+        if choice in valid:
+            return choice
+        print("Invalid input, please enter name, state, or details")
+
+
 def detect_binary() -> tuple[str, str]:
     system = platform.system()
     machine = platform.machine().lower()
@@ -120,7 +131,9 @@ def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
 
     print("If you dont want anything else you can just press enter through all of these")
 
-    music = None
+    status_display_type = choose_status_display_type()
+
+    music: dict[str, object] = {"status_display_type": status_display_type}
     if confirm("Do you want to customize music display?", default=False):
         print("Enter what you would like to be shown in a comma separated list")
         print("Remember that it will show in the order you type it in")
@@ -128,9 +141,9 @@ def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
         display = split_csv(input("[Default: genres]: "))
         print("Choose the separator between the artist name and the info")
         separator = input("[Default: -]: ").strip() or None
-        music = {"display": display, "separator": separator}
+        music = {"display": display, "separator": separator, "status_display_type": status_display_type}
 
-    movies = None
+    movies: dict[str, object] = {"status_display_type": status_display_type}
     if confirm("Do you want to customize movie display?", default=False):
         print("Enter what you would like to be shown in a comma separated list")
         print("Remember that it will show in the order you type it in")
@@ -138,7 +151,9 @@ def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
         display = split_csv(input("[Default: genres]: "))
         print("Choose the separator between the info")
         separator = input("[Default: -]: ").strip() or None
-        movies = {"display": display, "separator": separator}
+        movies = {"display": display, "separator": separator, "status_display_type": status_display_type}
+
+    episodes: dict[str, object] = {"status_display_type": status_display_type}
 
     blacklist = None
     if confirm("Do you want to blacklist media types or libraries?", default=False):
@@ -158,6 +173,7 @@ def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
         "username": username,
         "music": music,
         "movies": movies,
+        "episodes": episodes,
         "blacklist": blacklist,
         "self_signed_cert": self_signed_cert,
         "show_simple": show_simple,

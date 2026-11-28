@@ -29,6 +29,15 @@ func TestParseExampleJSON(t *testing.T) {
 	if len(cfg.Jellyfin.Blacklist.MediaTypes) != 4 {
 		t.Fatalf("expected 4 blacklisted media types, got %d", len(cfg.Jellyfin.Blacklist.MediaTypes))
 	}
+	for name, got := range map[string]*jellyfinrpc.StatusType{
+		"music":    cfg.Jellyfin.Music.StatusDisplayType,
+		"movies":   cfg.Jellyfin.Movies.StatusDisplayType,
+		"episodes": cfg.Jellyfin.Episodes.StatusDisplayType,
+	} {
+		if got == nil || *got != jellyfinrpc.StatusTypeDetails {
+			t.Fatalf("expected %s status_display_type=details, got %v", name, got)
+		}
+	}
 }
 
 func TestPolymorphicConfigFields(t *testing.T) {

@@ -5,11 +5,16 @@
         "username": "your_username_here",
         "music": {
             "display": ["genres"],
-            "separator": "-"
+            "separator": "-",
+            "status_display_type": "details"
         },
         "movies": {
             "display": ["genres"],
-            "separator": "-"
+            "separator": "-",
+            "status_display_type": "details"
+        },
+        "episodes": {
+            "status_display_type": "details"
         },
         "self_signed_cert": false,
         "show_simple": false,

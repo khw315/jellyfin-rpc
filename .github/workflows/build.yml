@@ -11,8 +11,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
       - run: go vet ./...
@@ -50,8 +50,8 @@ jobs:
             goarch: arm64
             binary: jellyfin-rpc-arm64-darwin
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
       - name: Build ${{ matrix.binary }}
@@ -61,7 +61,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           GOARM: ${{ matrix.goarm }}
         run: go build -trimpath -ldflags="-s -w" -o dist/${{ matrix.binary }} ./cmd/jellyfin-rpc
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: dist/${{ matrix.binary }}

@@ -224,3 +224,141 @@ func TestLitterboxCacheAndExpiry(t *testing.T) {
 		t.Fatalf("expected re-upload after 72h, uploads=%d err=%v", uploads, err)
 	}
 }
+
+func TestLitterboxAutoPrune(t *testing.T) {
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	cachePath := filepath.Join(t.TempDir(), "urls.json")
+	oldTS := now.Add(-80 * time.Hour).Unix()
+	freshTS := now.Add(-1 * time.Hour).Unix()
+	seed := []litterboxCacheEntry{
+		{ID: "stale-1", URL: "https://litter.catbox.moe/old.jpg", Timestamp: json.Number(strings.TrimSpace(time.Unix(oldTS, 0).Format(""))).String()},
+		{ID: "fresh-1", URL: "https://litter.catbox.moe/fresh.jpg", Timestamp: "9999999999"},
+	}
+	seed[0].Timestamp = "1000000"
+	seed[1].Timestamp = "1795868400" // 1h before now
+	_ = freshTS
+	if err := writeJSONCache(cachePath, seed); err != nil {
+		t.Fatalf("seed cache: %v", err)
+	}
+
+	host := &LitterboxHost{
+		Source:    &mockSource{},
+		CachePath: cachePath,
+		Now:       func() time.Time { return now },
+	}
+	got, err := host.Resolve(&Session{ItemID: "fresh-1", NowPlayingItem: NowPlayingItem{ID: "fresh-1", MediaType: MediaTypeMovie}})
+	if err != nil || got != "https://litter.catbox.moe/fresh.jpg" {
+		t.Fatalf("expected fresh hit, got (%q, %v)", got, err)
+	}
+	entries, err := readJSONCache[litterboxCacheEntry](cachePath)
+	if err != nil || len(entries) != 1 || entries[0].ID != "fresh-1" {
+		t.Fatalf("expected stale entry pruned, got %+v (err=%v)", entries, err)
+	}
+}
+
+func TestCatboxHost(t *testing.T) {
+	uploads := 0
+	var gotHash string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uploads++
+		gotHash = r.FormValue("userhash")
+		_, _ = w.Write([]byte("https://files.catbox.moe/perm99.png"))
+	}))
+	defer srv.Close()
+
+	host := &CatboxHost{
+		Source:    &mockSource{imgURL: "http://jf/img", imgBytes: []byte("fake")},
+		UserHash:  "my-hash",
+		CachePath: filepath.Join(t.TempDir(), "urls.json"),
+		Endpoint:  srv.URL,
+	}
+	sess := &Session{ItemID: "item-c1", NowPlayingItem: NowPlayingItem{ID: "item-c1", MediaType: MediaTypeMovie}}
+	u1, err := host.Resolve(sess)
+	if err != nil || u1 != "https://files.catbox.moe/perm99.png" || uploads != 1 || gotHash != "my-hash" {
+		t.Fatalf("first resolve: url=%q uploads=%d hash=%q err=%v", u1, uploads, gotHash, err)
+	}
+	if u2, err := host.Resolve(sess); err != nil || u2 != u1 || uploads != 1 {
+		t.Fatalf("expected cached catbox hit, url=%q uploads=%d err=%v", u2, uploads, err)
+	}
+}
+
+func TestPauseTimeout(t *testing.T) {
+	pos := int64(100_000_000)
+	run := int64(1_000_000_000)
+	ps := &PlayState{IsPaused: true, PositionTicks: &pos}
+	src := &mockSource{
+		sessions: []RawSession{{
+			UserName:       "alice",
+			NowPlayingItem: &NowPlayingItem{Name: "Inception", MediaType: MediaTypeMovie, ID: "m1", RunTimeTicks: &run},
+			PlayState:      ps,
+		}},
+	}
+	pres := &mockPresence{}
+	client, err := NewClientBuilder().
+		Username("alice").
+		ShowPaused(true).
+		PauseTimeout(5 * time.Minute).
+		WithSource(src).
+		WithPresence(pres).
+		Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	client.now = func() time.Time { return now }
+
+	if s, err := client.SetActivity(); err != nil || s == "" {
+		t.Fatalf("expected paused activity before timeout, got (%q, %v)", s, err)
+	}
+	now = now.Add(6 * time.Minute)
+	if s, err := client.SetActivity(); err != nil || s != "" {
+		t.Fatalf("expected empty activity after timeout, got (%q, %v)", s, err)
+	}
+	// Resume resets timer
+	ps.IsPaused = false
+	if s, err := client.SetActivity(); err != nil || s == "" {
+		t.Fatalf("expected resumed activity, got (%q, %v)", s, err)
+	}
+}
+
+func TestDeviceFilterAndGlobalStatusType(t *testing.T) {
+	pos := int64(50_000)
+	src := &mockSource{
+		sessions: []RawSession{
+			{
+				UserName:       "alice",
+				DeviceName:     "Living Room TV",
+				Client:         "Android TV",
+				NowPlayingItem: &NowPlayingItem{Name: "Ignored", MediaType: MediaTypeBook, ID: "b1"},
+				PlayState:      &PlayState{PositionTicks: &pos},
+			},
+			{
+				UserName:       "alice",
+				DeviceName:     "Workstation",
+				Client:         "Jellyfin Media Player",
+				NowPlayingItem: &NowPlayingItem{Name: "Dune Book", MediaType: MediaTypeBook, ID: "b2"},
+				PlayState:      &PlayState{PositionTicks: &pos},
+			},
+		},
+	}
+	pres := &mockPresence{}
+	client, err := NewClientBuilder().
+		Username("alice").
+		BlacklistDevices([]string{"living room tv"}).
+		WhitelistDevices([]string{"jellyfin media player"}).
+		DefaultStatusType(StatusTypeDetails).
+		WithSource(src).
+		WithPresence(pres).
+		Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	summary, err := client.SetActivity()
+	if err != nil || !strings.HasPrefix(summary, "Dune Book |") {
+		t.Fatalf("unexpected summary: %q (err=%v)", summary, err)
+	}
+	if pres.lastActivity == nil || *pres.lastActivity.StatusDisplayType != discordipc.StatusDisplayDetails {
+		t.Fatalf("expected global StatusDisplayDetails on Book, got %+v", pres.lastActivity)
+	}
+}

@@ -23,6 +23,7 @@ REPO = "khw315/jellyfin-rpc"
 BRANCH = "main"
 SERVICE_NAME = "jellyfin-rpc"
 WINDOWS_TASK_NAME = "Jellyfin-RPC"
+WINSW_URL = "https://github.com/winsw/winsw/releases/download/v2.14.0/WinSW-x64.exe"
 MACOS_LABEL = "com.khw315.jellyfin-rpc"
 
 
@@ -211,8 +212,12 @@ def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
 
 # --- Service management per OS ---
 
-def stop_service(os_kind: str) -> None:
+def stop_service(os_kind: str, bin_path: Path | None = None) -> None:
     if os_kind == "windows":
+        if bin_path is not None:
+            winsw = bin_path.parent / "winsw.exe"
+            if winsw.is_file():
+                subprocess.run([str(winsw), "stop"], check=False)
         run(["powershell", "-NoProfile", "-Command",
              f"Stop-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -ErrorAction SilentlyContinue"], check=False)
     elif os_kind == "darwin":
@@ -222,20 +227,37 @@ def stop_service(os_kind: str) -> None:
         run(["systemctl", "--user", "stop", f"{SERVICE_NAME}.service"], check=False)
 
 
-def install_service(os_kind: str, bin_path: Path) -> None:
+def install_service(os_kind: str, bin_path: Path, config_dir: Path) -> None:
     if os_kind == "windows":
-        ps = (
-            f"$Action = New-ScheduledTaskAction -Execute '{bin_path}';"
-            f"$Trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
-            f"$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries "
-            f"-DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) "
-            f"-ExecutionTimeLimit ([TimeSpan]::Zero);"
-            f"Register-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -Action $Action "
-            f"-Trigger $Trigger -Settings $Settings -Force | Out-Null;"
-            f"Start-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}'"
-        )
-        run(["powershell", "-NoProfile", "-Command", ps])
-        print(f"Autostart set up via Windows Scheduled Task '{WINDOWS_TASK_NAME}'.")
+        # Clean up legacy Scheduled Task if present
+        run(["powershell", "-NoProfile", "-Command",
+             f"Unregister-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue"],
+            check=False)
+
+        winsw = bin_path.parent / "winsw.exe"
+        winsw_xml = bin_path.parent / "winsw.xml"
+        if winsw.is_file():
+            print("Removing existing Jellyfin-RPC Windows Service (may prompt for administrator)...")
+            subprocess.run([str(winsw), "stop"], check=False)
+            subprocess.run([str(winsw), "uninstall"], check=False)
+
+        download_file(WINSW_URL, winsw)
+        config_file = config_dir / "main.json"
+        urls_file = config_dir / "urls.json"
+        winsw_xml.write_text(f"""<service>
+    <id>{SERVICE_NAME}</id>
+    <name>{WINDOWS_TASK_NAME}</name>
+    <description>This service is running Jellyfin-RPC for Discord Rich Presence support</description>
+    <executable>{bin_path}</executable>
+    <arguments>-c "{config_file}" -i "{urls_file}"</arguments>
+    <onfailure action="restart" delay="10 sec"/>
+</service>
+""", encoding="utf-8")
+
+        print("Installing and starting Windows Service (administrator prompt may appear)...")
+        subprocess.run([str(winsw), "install"], check=True)
+        subprocess.run([str(winsw), "start"], check=True)
+        print(f"Windows Service '{WINDOWS_TASK_NAME}' ({SERVICE_NAME}) installed and started.")
         return
 
     if os_kind == "darwin":
@@ -293,8 +315,13 @@ WantedBy=default.target
 
 
 def uninstall(os_kind: str, bin_path: Path, config_dir: Path, purge: bool) -> None:
-    stop_service(os_kind)
+    stop_service(os_kind, bin_path)
     if os_kind == "windows":
+        winsw = bin_path.parent / "winsw.exe"
+        if winsw.is_file():
+            subprocess.run([str(winsw), "uninstall"], check=False)
+            winsw.unlink(missing_ok=True)
+        (bin_path.parent / "winsw.xml").unlink(missing_ok=True)
         run(["powershell", "-NoProfile", "-Command",
              f"Unregister-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue"],
             check=False)
@@ -349,7 +376,7 @@ def main() -> None:
         return
 
     print("\nDownloading Jellyfin-RPC")
-    stop_service(os_kind)
+    stop_service(os_kind, bin_path)
     base = (
         f"https://github.com/{REPO}/releases/latest/download"
         if args.version == "latest"
@@ -359,7 +386,7 @@ def main() -> None:
 
     if not args.no_service:
         if args.yes or confirm("Do you want to autostart Jellyfin-RPC at login?", default=True):
-            install_service(os_kind, bin_path)
+            install_service(os_kind, bin_path, config_dir)
 
     print("Installation complete!")
 

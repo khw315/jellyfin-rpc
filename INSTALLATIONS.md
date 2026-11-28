@@ -46,49 +46,58 @@ python3 installer.py --uninstall --purge  # also removes config directory
 
 ## 1. Windows (x86_64)
 
-### Install & Register Background Service (PowerShell)
+### Install & Register Windows Service (PowerShell — Administrator)
 
-1. Open **PowerShell** and run:
+1. Open **PowerShell as Administrator** and run:
    ```powershell
    $InstallDir = "$env:LOCALAPPDATA\jellyfin-rpc"
    $ConfigDir  = "$env:APPDATA\jellyfin-rpc"
    $ExePath    = "$InstallDir\jellyfin-rpc.exe"
    $ConfigPath = "$ConfigDir\main.json"
+   $UrlsPath   = "$ConfigDir\urls.json"
 
    New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir | Out-Null
 
-   # Download latest prebuilt binary
+   # Download latest prebuilt binary & WinSW service wrapper
    Invoke-WebRequest -Uri "https://github.com/khw315/jellyfin-rpc/releases/latest/download/jellyfin-rpc.exe" -OutFile $ExePath
+   Invoke-WebRequest -Uri "https://github.com/winsw/winsw/releases/download/v2.14.0/WinSW-x64.exe" -OutFile "$InstallDir\winsw.exe"
 
    # Download example config if main.json does not exist
    if (!(Test-Path $ConfigPath)) {
        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/example.json" -OutFile $ConfigPath
    }
 
-   # Register background Scheduled Task (runs automatically at login)
-   $Action   = New-ScheduledTaskAction -Execute $ExePath
-   $Trigger  = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-   $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero)
-   Register-ScheduledTask -TaskName "Jellyfin-RPC" -Action $Action -Trigger $Trigger -Settings $Settings -Force | Out-Null
+   # Write WinSW service definition
+   @"
+   <service>
+       <id>jellyfin-rpc</id>
+       <name>Jellyfin-RPC</name>
+       <description>This service is running Jellyfin-RPC for Discord Rich Presence support</description>
+       <executable>$ExePath</executable>
+       <arguments>-c "$ConfigPath" -i "$UrlsPath"</arguments>
+       <onfailure action="restart" delay="10 sec"/>
+   </service>
+   "@ | Set-Content -Encoding UTF8 "$InstallDir\winsw.xml"
    ```
 2. Edit `%APPDATA%\jellyfin-rpc\main.json` with your Jellyfin `url`, `api_key`, and `username` (remove the `blacklist` block if unused):
    ```powershell
    notepad "$env:APPDATA\jellyfin-rpc\main.json"
    ```
-3. Start the background service:
+3. Install and start the Windows Service:
    ```powershell
-   Start-ScheduledTask -TaskName "Jellyfin-RPC"
+   & "$env:LOCALAPPDATA\jellyfin-rpc\winsw.exe" install
+   & "$env:LOCALAPPDATA\jellyfin-rpc\winsw.exe" start
    ```
 
 ### Manage / Uninstall (Windows)
 
 ```powershell
 # Check status
-Get-ScheduledTask -TaskName "Jellyfin-RPC" | Select-Object TaskName, State
+Get-Service -Name "jellyfin-rpc"
 
 # Stop & remove service
-Stop-ScheduledTask -TaskName "Jellyfin-RPC" -ErrorAction SilentlyContinue
-Unregister-ScheduledTask -TaskName "Jellyfin-RPC" -Confirm:$false
+& "$env:LOCALAPPDATA\jellyfin-rpc\winsw.exe" stop
+& "$env:LOCALAPPDATA\jellyfin-rpc\winsw.exe" uninstall
 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\jellyfin-rpc"
 ```
 

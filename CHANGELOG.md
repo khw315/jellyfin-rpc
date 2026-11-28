@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-11-28
+
+### Added
+
+- Zero-dependency built-in Go installer subcommands (`jellyfin-rpc install`, `jellyfin-rpc update`, and `jellyfin-rpc uninstall`) powered by `internal/installer` (OOP/SOLID, pure Go stdlib, Windows `.old` rename-swap for self-update).
+- Thin native OS bootstrappers (`scripts/install.ps1` for Windows PowerShell and `scripts/install.sh` for Linux/macOS POSIX `sh`) requiring no Python or Go runtime.
+
+### Changed
+
+- Updated `INSTALLATIONS.md`, `README.md`, and `AGENTS.md` to lead with zero-dependency installation and built-in `jellyfin-rpc update` / `uninstall` commands.
+- Refactored `scripts/installer.py` to OOP & SOLID architecture (`PlatformInfo`, `Downloader`, `ServiceManager`, `ConfigWizard`, `Installer`).
+
 ## [2.3.1] - 2026-11-28
 
 ### Fixed
@@ -66,7 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
 
-[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.1...HEAD
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.1.0...v2.2.0

@@ -5,284 +5,48 @@ on:
     types: [published]
 
 jobs:
-  ubuntu:
+  release:
     runs-on: ubuntu-latest
-
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            binary: jellyfin-rpc-x86_64-linux
+          - goos: linux
+            goarch: arm
+            goarm: '7'
+            binary: jellyfin-rpc-arm32-linux
+          - goos: linux
+            goarch: arm64
+            binary: jellyfin-rpc-arm64-linux
+          - goos: windows
+            goarch: amd64
+            binary: jellyfin-rpc.exe
+          - goos: darwin
+            goarch: amd64
+            binary: jellyfin-rpc-x86_64-darwin
+          - goos: darwin
+            goarch: arm64
+            binary: jellyfin-rpc-arm64-darwin
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install latest rust toolchain
-        uses: actions-rs/toolchain@v1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          toolchain: stable
-          default: true
-          override: true
-
-      - name: Cache target folder
-        uses: actions/cache@v3
+          go-version: '1.27.4'
+      - name: Test
+        run: go test -race ./...
+      - name: Build ${{ matrix.binary }}
         env:
-          cache-name: target-folder
-        with:
-          path: target
-          key: x86_64-linux-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            x86_64-linux-
-
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --workspace --locked --release
-
-      - name: Rename binary
-        run: mv target/release/jellyfin-rpc target/release/jellyfin-rpc-x86_64-linux
-
-      - name: Run cargo test
-        uses: actions-rs/cargo@v1
-        with:
-          command: test
-          args: --all-features --locked
-
-      - name: Release
-        uses: softprops/action-gh-release@v1
+          CGO_ENABLED: '0'
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+        run: go build -trimpath -ldflags="-s -w -X github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc.Version=${GITHUB_REF_NAME#v}" -o dist/${{ matrix.binary }} ./cmd/jellyfin-rpc
+      - name: Upload Release Asset
+        uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: |
-            target/release/jellyfin-rpc-x86_64-linux
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  ubuntu-arm32:
-    runs-on: ubuntu-latest
-  
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-  
-      - name: Install latest rust toolchain
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: armv7-unknown-linux-gnueabihf
-          default: true
-          override: true
-  
-      - name: Update apt and install ARM32 gcc
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-arm-linux-gnueabihf
-    
-      - name: Cache target folder
-        uses: actions/cache@v3
-        env:
-          cache-name: target-folder
-        with:
-          path: target
-          key: arm32-linux-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            arm32-linux-
-  
-      - name: Build for ARM32 Linux
-        uses: actions-rs/cargo@v1
-        with:
-          use-cross: true
-          command: build
-          args: --target armv7-unknown-linux-gnueabihf --workspace --locked --release
-  
-      - name: Rename binary
-        run: mv target/armv7-unknown-linux-gnueabihf/release/jellyfin-rpc target/armv7-unknown-linux-gnueabihf/release/jellyfin-rpc-arm32-linux
-
-      - name: Release
-        uses: softprops/action-gh-release@v1
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            target/armv7-unknown-linux-gnueabihf/release/jellyfin-rpc-arm32-linux
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  ubuntu-arm64:
-    runs-on: ubuntu-latest
-  
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-  
-      - name: Install latest rust toolchain
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: aarch64-unknown-linux-gnu
-          default: true
-          override: true
-  
-      - name: Update apt and install ARM64 gcc
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-    
-      - name: Cache target folder
-        uses: actions/cache@v3
-        env:
-          cache-name: target-folder
-        with:
-          path: target
-          key: arm64-linux-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            arm64-linux-
-  
-      - name: Build for ARM64 Linux
-        uses: actions-rs/cargo@v1
-        with:
-          use-cross: true
-          command: build
-          args: --target aarch64-unknown-linux-gnu --workspace --locked --release
-
-      - name: Rename binary
-        run: mv target/aarch64-unknown-linux-gnu/release/jellyfin-rpc target/aarch64-unknown-linux-gnu/release/jellyfin-rpc-arm64-linux  
-
-      - name: Release
-        uses: softprops/action-gh-release@v1
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            target/aarch64-unknown-linux-gnu/release/jellyfin-rpc-arm64-linux
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  windows:
-    runs-on: windows-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install latest rust toolchain
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          default: true
-          override: true
-
-      - name: Cache target folder
-        uses: actions/cache@v3
-        env:
-          cache-name: target-folder
-        with:
-          path: target
-          key: x86_64-windows-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            x86_64-windows-
-
-      - name: Build
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --workspace --locked --release
-
-      - name: Run cargo test
-        uses: actions-rs/cargo@v1
-        with:
-          command: test
-          args: --all-features --locked
-
-      - name: Release
-        uses: softprops/action-gh-release@v1
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: target/release/jellyfin-rpc.exe
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  macos-x86_64:
-    runs-on: macos-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install latest rust toolchain
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: x86_64-apple-darwin
-          default: true
-          override: true
-
-      - name: Cache target folder
-        uses: actions/cache@v3
-        env:
-          cache-name: target-folder
-        with:
-          path: target
-          key: x86_64-macos-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            x86_64-macos-
-
-      - name: Build for x86_64 macOS
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --target x86_64-apple-darwin --workspace --locked --release
-
-      - name: Rename binary
-        run: mv target/x86_64-apple-darwin/release/jellyfin-rpc target/x86_64-apple-darwin/release/jellyfin-rpc-x86_64-darwin
-
-      - name: Run cargo test
-        uses: actions-rs/cargo@v1
-        with:
-          command: test
-          args: --all-features --locked
-
-      - name: Release
-        uses: softprops/action-gh-release@v1
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            target/x86_64-apple-darwin/release/jellyfin-rpc-x86_64-darwin
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  macos-arm64:
-    runs-on: macos-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install latest rust toolchain
-        uses: actions-rs/toolchain@v1
-        with:
-          toolchain: stable
-          target: aarch64-apple-darwin
-          default: true
-          override: true
-
-      - name: Cache target folder
-        uses: actions/cache@v3
-        env:
-          cache-name: target-folder
-        with:
-          path: target
-          key: arm64-macos-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            arm64-macos-
-
-      - name: Build for arm64 macOS
-        uses: actions-rs/cargo@v1
-        with:
-          command: build
-          args: --target aarch64-apple-darwin --workspace --locked --release
-
-      - name: Rename binary
-        run: mv target/aarch64-apple-darwin/release/jellyfin-rpc target/aarch64-apple-darwin/release/jellyfin-rpc-arm64-darwin
-
-      - name: Release
-        uses: softprops/action-gh-release@v1
-        if: startsWith(github.ref, 'refs/tags/')
-        with:
-          files: |
-            target/aarch64-apple-darwin/release/jellyfin-rpc-arm64-darwin
+          files: dist/${{ matrix.binary }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

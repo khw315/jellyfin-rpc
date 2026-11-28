@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-11-28
+
+### Fixed
+
+- Set elapsed `timestamps.start` (from `pausedSince`, without `end`) while media is paused so Discord's elapsed counter ticks live instead of staying frozen at `0:00`.
+
 ## [2.3.0] - 2026-11-28
 
 ### Added
@@ -60,7 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
 
-[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.0...HEAD
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.1...HEAD
+[2.3.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.0.0...v2.1.0

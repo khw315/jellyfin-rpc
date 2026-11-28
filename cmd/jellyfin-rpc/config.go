@@ -17,21 +17,23 @@ type Config struct {
 	Jellyfin JellyfinConfig
 	Discord  DiscordConfig
 	Imgur    ImgurConfig
+	Catbox   CatboxConfig
 	Images   ImagesConfig
 }
 
 type JellyfinConfig struct {
-	URL            string
-	APIKey         string
-	Usernames      []string
-	Music          DisplayConfig
-	Movies         DisplayConfig
-	Episodes       DisplayConfig
-	Blacklist      BlacklistConfig
-	SelfSignedCert bool
-	ShowSimple     bool
-	AppendPrefix   bool
-	AddDivider     bool
+	URL              string
+	APIKey           string
+	Usernames        []string
+	Music            DisplayConfig
+	Movies           DisplayConfig
+	Episodes         DisplayConfig
+	Blacklist        BlacklistConfig
+	WhitelistDevices []string
+	SelfSignedCert   bool
+	ShowSimple       bool
+	AppendPrefix     bool
+	AddDivider       bool
 }
 
 type DisplayConfig struct {
@@ -43,22 +45,30 @@ type DisplayConfig struct {
 type BlacklistConfig struct {
 	MediaTypes []jellyfinrpc.MediaType
 	Libraries  []string
+	Devices    []string
 }
 
 type DiscordConfig struct {
-	ApplicationID *string
-	Buttons       []jellyfinrpc.Button
-	HasButtons    bool
-	ShowPaused    bool
+	ApplicationID     *string
+	Buttons           []jellyfinrpc.Button
+	HasButtons        bool
+	ShowPaused        bool
+	PauseTimeout      int
+	StatusDisplayType *jellyfinrpc.StatusType
 }
 
 type ImgurConfig struct {
 	ClientID *string
 }
 
+type CatboxConfig struct {
+	UserHash *string
+}
+
 type ImagesConfig struct {
 	EnableImages    bool
 	ImgurImages     bool
+	CatboxImages    bool
 	LitterboxImages bool
 	ProcessImages   bool
 	Size            *uint32
@@ -73,21 +83,23 @@ type rawConfig struct {
 	Jellyfin rawJellyfin `json:"jellyfin"`
 	Discord  *rawDiscord `json:"discord"`
 	Imgur    *rawImgur   `json:"imgur"`
+	Catbox   *rawCatbox  `json:"catbox"`
 	Images   *rawImages  `json:"images"`
 }
 
 type rawJellyfin struct {
-	URL            string             `json:"url"`
-	APIKey         string             `json:"api_key"`
-	Username       flexibleUsernames  `json:"username"`
-	Music          *rawDisplayOptions `json:"music"`
-	Movies         *rawDisplayOptions `json:"movies"`
-	Episodes       *rawDisplayOptions `json:"episodes"`
-	Blacklist      *rawBlacklist      `json:"blacklist"`
-	SelfSignedCert *bool              `json:"self_signed_cert"`
-	ShowSimple     *bool              `json:"show_simple"`
-	AppendPrefix   *bool              `json:"append_prefix"`
-	AddDivider     *bool              `json:"add_divider"`
+	URL              string             `json:"url"`
+	APIKey           string             `json:"api_key"`
+	Username         flexibleUsernames  `json:"username"`
+	Music            *rawDisplayOptions `json:"music"`
+	Movies           *rawDisplayOptions `json:"movies"`
+	Episodes         *rawDisplayOptions `json:"episodes"`
+	Blacklist        *rawBlacklist      `json:"blacklist"`
+	WhitelistDevices []string           `json:"whitelist_devices"`
+	SelfSignedCert   *bool              `json:"self_signed_cert"`
+	ShowSimple       *bool              `json:"show_simple"`
+	AppendPrefix     *bool              `json:"append_prefix"`
+	AddDivider       *bool              `json:"add_divider"`
 }
 
 type flexibleUsernames []string
@@ -138,21 +150,29 @@ func (d *flexibleDisplay) UnmarshalJSON(data []byte) error {
 type rawBlacklist struct {
 	MediaTypes []jellyfinrpc.MediaType `json:"media_types"`
 	Libraries  []string                `json:"libraries"`
+	Devices    []string                `json:"devices"`
 }
 
 type rawDiscord struct {
-	ApplicationID *string               `json:"application_id"`
-	Buttons       *[]jellyfinrpc.Button `json:"buttons"`
-	ShowPaused    *bool                 `json:"show_paused"`
+	ApplicationID     *string               `json:"application_id"`
+	Buttons           *[]jellyfinrpc.Button `json:"buttons"`
+	ShowPaused        *bool                 `json:"show_paused"`
+	PauseTimeout      *int                  `json:"pause_timeout"`
+	StatusDisplayType *string               `json:"status_display_type"`
 }
 
 type rawImgur struct {
 	ClientID *string `json:"client_id"`
 }
 
+type rawCatbox struct {
+	UserHash *string `json:"userhash"`
+}
+
 type rawImages struct {
 	EnableImages    *bool    `json:"enable_images"`
 	ImgurImages     *bool    `json:"imgur_images"`
+	CatboxImages    *bool    `json:"catbox_images"`
 	LitterboxImages *bool    `json:"litterbox_images"`
 	ProcessImages   *bool    `json:"process_images"`
 	Size            *uint32  `json:"size"`
@@ -208,16 +228,17 @@ func ParseConfig(data []byte) (Config, error) {
 
 	cfg := Config{
 		Jellyfin: JellyfinConfig{
-			URL:            jfURL,
-			APIKey:         raw.Jellyfin.APIKey,
-			Usernames:      raw.Jellyfin.Username,
-			Music:          parseDisplayConfig(raw.Jellyfin.Music),
-			Movies:         parseDisplayConfig(raw.Jellyfin.Movies),
-			Episodes:       parseDisplayConfig(raw.Jellyfin.Episodes),
-			SelfSignedCert: boolOr(raw.Jellyfin.SelfSignedCert, false),
-			ShowSimple:     boolOr(raw.Jellyfin.ShowSimple, false),
-			AppendPrefix:   boolOr(raw.Jellyfin.AppendPrefix, false),
-			AddDivider:     boolOr(raw.Jellyfin.AddDivider, false),
+			URL:              jfURL,
+			APIKey:           raw.Jellyfin.APIKey,
+			Usernames:        raw.Jellyfin.Username,
+			Music:            parseDisplayConfig(raw.Jellyfin.Music),
+			Movies:           parseDisplayConfig(raw.Jellyfin.Movies),
+			Episodes:         parseDisplayConfig(raw.Jellyfin.Episodes),
+			WhitelistDevices: raw.Jellyfin.WhitelistDevices,
+			SelfSignedCert:   boolOr(raw.Jellyfin.SelfSignedCert, false),
+			ShowSimple:       boolOr(raw.Jellyfin.ShowSimple, false),
+			AppendPrefix:     boolOr(raw.Jellyfin.AppendPrefix, false),
+			AddDivider:       boolOr(raw.Jellyfin.AddDivider, false),
 		},
 		Discord: DiscordConfig{ShowPaused: true},
 		Images: ImagesConfig{
@@ -233,11 +254,20 @@ func ParseConfig(data []byte) (Config, error) {
 		cfg.Jellyfin.Blacklist = BlacklistConfig{
 			MediaTypes: raw.Jellyfin.Blacklist.MediaTypes,
 			Libraries:  raw.Jellyfin.Blacklist.Libraries,
+			Devices:    raw.Jellyfin.Blacklist.Devices,
 		}
 	}
 	if raw.Discord != nil {
 		cfg.Discord.ApplicationID = raw.Discord.ApplicationID
 		cfg.Discord.ShowPaused = boolOr(raw.Discord.ShowPaused, true)
+		if raw.Discord.PauseTimeout != nil && *raw.Discord.PauseTimeout > 0 {
+			cfg.Discord.PauseTimeout = *raw.Discord.PauseTimeout
+		}
+		if raw.Discord.StatusDisplayType != nil {
+			if st, err := jellyfinrpc.ParseStatusType(*raw.Discord.StatusDisplayType); err == nil {
+				cfg.Discord.StatusDisplayType = &st
+			}
+		}
 		if raw.Discord.Buttons != nil {
 			cfg.Discord.Buttons = *raw.Discord.Buttons
 			cfg.Discord.HasButtons = true
@@ -246,9 +276,13 @@ func ParseConfig(data []byte) (Config, error) {
 	if raw.Imgur != nil {
 		cfg.Imgur.ClientID = raw.Imgur.ClientID
 	}
+	if raw.Catbox != nil {
+		cfg.Catbox.UserHash = raw.Catbox.UserHash
+	}
 	if raw.Images != nil {
 		cfg.Images.EnableImages = boolOr(raw.Images.EnableImages, false)
 		cfg.Images.ImgurImages = boolOr(raw.Images.ImgurImages, false)
+		cfg.Images.CatboxImages = boolOr(raw.Images.CatboxImages, false)
 		cfg.Images.LitterboxImages = boolOr(raw.Images.LitterboxImages, false)
 		cfg.Images.ProcessImages = boolOr(raw.Images.ProcessImages, true)
 		cfg.Images.Size = raw.Images.Size

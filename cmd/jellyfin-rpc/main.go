@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/khw315/jellyfin-rpc/internal/discordipc"
 	"github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc"
 )
 
@@ -22,20 +23,22 @@ type cliArgs struct {
 	waitTime    int
 	logLevel    string
 	showVersion bool
+	checkMode   bool
 }
 
 func parseArgs() cliArgs {
 	var a cliArgs
 	flag.StringVar(&a.configPath, "c", "", "Path to the config file")
 	flag.StringVar(&a.configPath, "config", "", "Path to the config file")
-	flag.StringVar(&a.imageURLs, "i", "", "Path to image urls file for imgur/litterbox")
-	flag.StringVar(&a.imageURLs, "image-urls-file", "", "Path to image urls file for imgur/litterbox")
+	flag.StringVar(&a.imageURLs, "i", "", "Path to image urls file for imgur/catbox/litterbox")
+	flag.StringVar(&a.imageURLs, "image-urls-file", "", "Path to image urls file for imgur/catbox/litterbox")
 	flag.IntVar(&a.waitTime, "t", 7, "Time to wait between loops in seconds")
 	flag.IntVar(&a.waitTime, "wait-time", 7, "Time to wait between loops in seconds")
 	flag.StringVar(&a.logLevel, "v", "info", "Sets the log level to one of: trace, debug, info, warn, error, off")
 	flag.StringVar(&a.logLevel, "log-level", "info", "Sets the log level to one of: trace, debug, info, warn, error, off")
 	flag.BoolVar(&a.showVersion, "V", false, "Print version")
 	flag.BoolVar(&a.showVersion, "version", false, "Print version")
+	flag.BoolVar(&a.checkMode, "check", false, "Verify config, Jellyfin API, and Discord IPC then exit")
 	flag.Parse()
 	return a
 }
@@ -94,51 +97,24 @@ func retryWithBackoff(ctx context.Context, action string, fn func() error) error
 	}
 }
 
-func main() {
-	args := parseArgs()
-	if args.showVersion {
-		fmt.Printf("jellyfin-rpc %s\n", jellyfinrpc.Version)
-		return
+func appIDOf(conf Config) string {
+	if conf.Discord.ApplicationID != nil && *conf.Discord.ApplicationID != "" {
+		return *conf.Discord.ApplicationID
 	}
+	return "1053747938519679018"
+}
 
-	initLogger(args.logLevel)
-	slog.Info("Initializing Jellyfin-RPC")
-	checkForUpdates()
-
-	confPath := args.configPath
-	if confPath == "" {
-		var err error
-		confPath, err = getConfigPath()
-		if err != nil {
-			slog.Error("default config path couldn't be determined", "err", err)
-			os.Exit(1)
-		}
-	}
-
-	conf, err := LoadConfig(confPath)
-	if err != nil {
-		slog.Error("Config file could not be loaded", "path", confPath, "err", err)
-		slog.Error("Please create a proper config file: https://github.com/khw315/jellyfin-rpc")
-		os.Exit(1)
-	}
-
-	urlsPath := args.imageURLs
-	if urlsPath == "" {
-		urlsPath, err = getURLsPath()
-		if err != nil {
-			slog.Error("default image urls path couldn't be determined", "err", err)
-			os.Exit(1)
-		}
-	}
-
+func buildClient(conf Config, urlsPath string, existingPresence jellyfinrpc.PresenceSender) (*jellyfinrpc.Client, error) {
 	builder := jellyfinrpc.NewClientBuilder().
 		APIKey(conf.Jellyfin.APIKey).
 		URL(conf.Jellyfin.URL).
 		Usernames(conf.Jellyfin.Usernames).
 		SelfSigned(conf.Jellyfin.SelfSignedCert).
 		ShowPaused(conf.Discord.ShowPaused).
+		PauseTimeout(time.Duration(conf.Discord.PauseTimeout) * time.Second).
 		ShowImages(conf.Images.EnableImages).
 		UseImgur(conf.Images.ImgurImages).
+		UseCatbox(conf.Images.CatboxImages).
 		UseLitterbox(conf.Images.LitterboxImages).
 		ProcessImages(conf.Images.ProcessImages).
 		ImageSize(conf.Images.Size).
@@ -147,8 +123,15 @@ func main() {
 		ImageCornerRadius(conf.Images.CornerRadius).
 		LargeImageText("Jellyfin-RPC v" + jellyfinrpc.Version).
 		ImgurURLsPath(urlsPath).
+		CatboxURLsPath(urlsPath).
 		LitterboxURLsPath(urlsPath)
 
+	if existingPresence != nil {
+		builder.WithPresence(existingPresence)
+	}
+	if conf.Discord.StatusDisplayType != nil {
+		builder.DefaultStatusType(*conf.Discord.StatusDisplayType)
+	}
 	if conf.Jellyfin.Music.Display != nil {
 		builder.MusicDisplay(*conf.Jellyfin.Music.Display)
 	}
@@ -191,6 +174,12 @@ func main() {
 	if len(conf.Jellyfin.Blacklist.Libraries) > 0 {
 		builder.BlacklistLibraries(conf.Jellyfin.Blacklist.Libraries)
 	}
+	if len(conf.Jellyfin.Blacklist.Devices) > 0 {
+		builder.BlacklistDevices(conf.Jellyfin.Blacklist.Devices)
+	}
+	if len(conf.Jellyfin.WhitelistDevices) > 0 {
+		builder.WhitelistDevices(conf.Jellyfin.WhitelistDevices)
+	}
 	if conf.Discord.ApplicationID != nil {
 		builder.ClientID(*conf.Discord.ApplicationID)
 	}
@@ -200,8 +189,99 @@ func main() {
 	if conf.Imgur.ClientID != nil {
 		builder.ImgurClientID(*conf.Imgur.ClientID)
 	}
+	if conf.Catbox.UserHash != nil {
+		builder.CatboxUserHash(*conf.Catbox.UserHash)
+	}
 
-	client, err := builder.Build()
+	return builder.Build()
+}
+
+func runCheck(confPath string) int {
+	failed := false
+	conf, err := LoadConfig(confPath)
+	if err != nil {
+		fmt.Printf("[FAIL] Config (%s): %v\n", confPath, err)
+		return 1
+	}
+	fmt.Printf("[OK]   Config loaded (%s) — users: %v\n", confPath, conf.Jellyfin.Usernames)
+
+	jf, err := jellyfinrpc.NewJellyfinHTTPClient(conf.Jellyfin.URL, conf.Jellyfin.APIKey, conf.Jellyfin.SelfSignedCert)
+	if err != nil {
+		fmt.Printf("[FAIL] Jellyfin client: %v\n", err)
+		failed = true
+	} else if sessions, err := jf.Sessions(); err != nil {
+		fmt.Printf("[FAIL] Jellyfin API (%s): %v\n", conf.Jellyfin.URL, err)
+		failed = true
+	} else {
+		fmt.Printf("[OK]   Jellyfin API reachable (%d active sessions)\n", len(sessions))
+	}
+
+	ipc := discordipc.NewClient(appIDOf(conf))
+	if err := ipc.Connect(); err != nil {
+		fmt.Printf("[FAIL] Discord IPC: %v\n", err)
+		failed = true
+	} else {
+		_ = ipc.Close()
+		fmt.Printf("[OK]   Discord IPC connected (App ID: %s)\n", appIDOf(conf))
+	}
+
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+func fileModTime(path string) time.Time {
+	if fi, err := os.Stat(path); err == nil {
+		return fi.ModTime()
+	}
+	return time.Time{}
+}
+
+func main() {
+	args := parseArgs()
+	if args.showVersion {
+		fmt.Printf("jellyfin-rpc %s\n", jellyfinrpc.Version)
+		return
+	}
+
+	confPath := args.configPath
+	if confPath == "" {
+		var err error
+		confPath, err = getConfigPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "default config path couldn't be determined: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	if args.checkMode {
+		os.Exit(runCheck(confPath))
+	}
+
+	initLogger(args.logLevel)
+	slog.Info("Initializing Jellyfin-RPC")
+	checkForUpdates()
+
+	conf, err := LoadConfig(confPath)
+	if err != nil {
+		slog.Error("Config file could not be loaded", "path", confPath, "err", err)
+		slog.Error("Please create a proper config file: https://github.com/khw315/jellyfin-rpc")
+		os.Exit(1)
+	}
+	lastModTime := fileModTime(confPath)
+	currentAppID := appIDOf(conf)
+
+	urlsPath := args.imageURLs
+	if urlsPath == "" {
+		urlsPath, err = getURLsPath()
+		if err != nil {
+			slog.Error("default image urls path couldn't be determined", "err", err)
+			os.Exit(1)
+		}
+	}
+
+	client, err := buildClient(conf, urlsPath, nil)
 	if err != nil {
 		slog.Error("Failed to build client", "err", err)
 		os.Exit(1)
@@ -232,6 +312,35 @@ func main() {
 			slog.Info("Shutting down Jellyfin-RPC")
 			return
 		case <-ticker.C:
+			// Hot-reload config if main.json modification time changed.
+			if mt := fileModTime(confPath); !mt.IsZero() && !mt.Equal(lastModTime) {
+				lastModTime = mt
+				if newConf, err := LoadConfig(confPath); err != nil {
+					slog.Warn("Config changed but failed to reload; keeping previous config", "err", err)
+				} else {
+					newAppID := appIDOf(newConf)
+					var reuse jellyfinrpc.PresenceSender
+					if newAppID == currentAppID {
+						reuse = client.Presence()
+					}
+					if newClient, err := buildClient(newConf, urlsPath, reuse); err != nil {
+						slog.Warn("Failed to rebuild client from updated config", "err", err)
+					} else {
+						if reuse == nil {
+							_ = client.ClearActivity()
+							_ = client.Close()
+							if err := retryWithBackoff(ctx, "connect", newClient.Connect); err != nil {
+								return
+							}
+							currentAppID = newAppID
+						}
+						client = newClient
+						currentlyPlaying = ""
+						slog.Info("Config reloaded", "path", confPath)
+					}
+				}
+			}
+
 			activity, err := client.SetActivity()
 			if err != nil {
 				if errors.Is(err, jellyfinrpc.ErrContentBlacklist) {

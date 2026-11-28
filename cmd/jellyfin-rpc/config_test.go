@@ -82,3 +82,44 @@ func TestPolymorphicConfigFields(t *testing.T) {
 		t.Fatal("expected error for missing config file")
 	}
 }
+
+func TestV21ConfigFields(t *testing.T) {
+	raw := `{
+		"jellyfin": {
+			"url": "http://localhost:8096",
+			"api_key": "secret",
+			"username": "alice",
+			"whitelist_devices": ["Jellyfin Media Player"],
+			"blacklist": {
+				"devices": ["Living Room TV"]
+			}
+		},
+		"discord": {
+			"pause_timeout": 300,
+			"status_display_type": "details"
+		},
+		"catbox": {
+			"userhash": "abc123"
+		},
+		"images": {
+			"enable_images": true,
+			"catbox_images": true
+		}
+	}`
+	cfg, err := ParseConfig([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	if cfg.Discord.PauseTimeout != 300 {
+		t.Fatalf("expected pause_timeout=300, got %d", cfg.Discord.PauseTimeout)
+	}
+	if cfg.Discord.StatusDisplayType == nil || *cfg.Discord.StatusDisplayType != jellyfinrpc.StatusTypeDetails {
+		t.Fatalf("expected discord.status_display_type=details, got %v", cfg.Discord.StatusDisplayType)
+	}
+	if cfg.Catbox.UserHash == nil || *cfg.Catbox.UserHash != "abc123" || !cfg.Images.CatboxImages {
+		t.Fatalf("unexpected catbox config: hash=%v enabled=%v", cfg.Catbox.UserHash, cfg.Images.CatboxImages)
+	}
+	if len(cfg.Jellyfin.WhitelistDevices) != 1 || len(cfg.Jellyfin.Blacklist.Devices) != 1 {
+		t.Fatalf("unexpected device filters: white=%v black=%v", cfg.Jellyfin.WhitelistDevices, cfg.Jellyfin.Blacklist.Devices)
+	}
+}

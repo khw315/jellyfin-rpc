@@ -26,6 +26,29 @@ type PresenceSender interface {
 	Close() error
 }
 
+type activitySnapshot struct {
+	details    string
+	state      string
+	largeImage string
+	largeText  string
+	playKind   PlayTimeKind
+	startUnix  int64
+}
+
+func (a activitySnapshot) equivalent(b activitySnapshot) bool {
+	if a.details != b.details || a.state != b.state || a.largeImage != b.largeImage || a.largeText != b.largeText || a.playKind != b.playKind {
+		return false
+	}
+	if a.playKind == PlayTimePlaying {
+		diff := a.startUnix - b.startUnix
+		if diff < 0 {
+			diff = -diff
+		}
+		return diff <= 3
+	}
+	return true
+}
+
 // Client coordinates Jellyfin session polling and Discord Rich Presence updates.
 type Client struct {
 	presence         PresenceSender
@@ -44,6 +67,7 @@ type Client struct {
 	imageHost        ImageHost // nil when images are disabled
 	largeImageText   string
 	updateVersion    string
+	lastSnapshot     *activitySnapshot
 	now              func() time.Time
 }
 
@@ -74,13 +98,20 @@ func NewClientBuilder() *ClientBuilder {
 func (c *Client) Connect() error { return c.presence.Connect() }
 
 // Reconnect re-establishes the Discord IPC connection.
-func (c *Client) Reconnect() error { return c.presence.Reconnect() }
+func (c *Client) Reconnect() error {
+	c.lastSnapshot = nil
+	return c.presence.Reconnect()
+}
 
 // Close cleanly closes the Discord IPC connection.
 func (c *Client) Close() error { return c.presence.Close() }
 
 // ClearActivity clears any active Discord Rich Presence.
-func (c *Client) ClearActivity() error { return c.presence.ClearActivity() }
+func (c *Client) ClearActivity() error {
+	c.lastSnapshot = nil
+	c.pausedSince = time.Time{}
+	return c.presence.ClearActivity()
+}
 
 // Presence returns the underlying PresenceSender (useful for preserving IPC across config reloads).
 func (c *Client) Presence() PresenceSender { return c.presence }
@@ -88,25 +119,33 @@ func (c *Client) Presence() PresenceSender { return c.presence }
 // SetUpdateVersion sets a newer available version string (e.g. "2.2.0") to show in Discord hover text.
 func (c *Client) SetUpdateVersion(v string) { c.updateVersion = v }
 
-// SetActivity polls Jellyfin and updates Discord Rich Presence.
+// SetActivity polls Jellyfin via HTTP and updates Discord Rich Presence.
 // Returns an empty string when nothing should be displayed (idle or paused with show_paused=false / timeout exceeded).
 func (c *Client) SetActivity() (string, error) {
-	session, err := c.fetchActiveSession()
+	rawSessions, err := c.source.Sessions()
 	if err != nil {
 		return "", err
 	}
+	summary, _, err := c.SetActivityFromSessions(rawSessions)
+	return summary, err
+}
 
+// SetActivityFromSessions processes a session snapshot (from HTTP polling or WebSocket push)
+// and sends SET_ACTIVITY to Discord only when meaningful state has changed.
+func (c *Client) SetActivityFromSessions(rawSessions []RawSession) (string, bool, error) {
+	session := c.selectActiveSession(rawSessions)
 	c.blacklist.EnsureLoaded(c.source)
 
 	if session == nil {
 		c.pausedSince = time.Time{}
-		return "", nil
+		c.lastSnapshot = nil
+		return "", false, nil
 	}
 	if session.NowPlayingItem.MediaType == MediaTypeNone {
-		return "", ErrUnrecognizedMediaType
+		return "", false, ErrUnrecognizedMediaType
 	}
 	if c.blacklist.IsBlocked(&session.NowPlayingItem) {
-		return "", ErrContentBlacklist
+		return "", false, ErrContentBlacklist
 	}
 
 	imgURL := c.resolveImageURL(session)
@@ -122,14 +161,16 @@ func (c *Client) SetActivity() (string, error) {
 		timestamps = &discordipc.Timestamps{Start: &start, End: &end}
 	case PlayTimePaused:
 		if !c.showPaused {
-			return "", nil
+			c.lastSnapshot = nil
+			return "", false, nil
 		}
 		if c.pauseTimeout > 0 {
 			if c.pausedSince.IsZero() {
 				c.pausedSince = now
 			}
 			if now.Sub(c.pausedSince) >= c.pauseTimeout {
-				return "", nil
+				c.lastSnapshot = nil
+				return "", false, nil
 			}
 		}
 		assets.SmallImage = pausedImageURL
@@ -165,6 +206,19 @@ func (c *Client) SetActivity() (string, error) {
 	}
 	assets.LargeText = clampDiscordText(imageText)
 
+	snap := activitySnapshot{
+		details:    details,
+		state:      state,
+		largeImage: assets.LargeImage,
+		largeText:  assets.LargeText,
+		playKind:   playTime.Kind,
+		startUnix:  playTime.Start,
+	}
+	summary := fmt.Sprintf("%s | %s", details, state)
+	if c.lastSnapshot != nil && c.lastSnapshot.equivalent(snap) {
+		return summary, false, nil
+	}
+
 	statusType := formatted.StatusDisplayType.toIPC()
 	act := discordipc.Activity{
 		Type:              formatted.ActivityType,
@@ -177,27 +231,24 @@ func (c *Client) SetActivity() (string, error) {
 	}
 
 	if err := c.presence.SetActivity(act); err != nil {
-		return "", err
+		return "", false, err
 	}
-	return fmt.Sprintf("%s | %s", details, state), nil
+	c.lastSnapshot = &snap
+	return summary, true, nil
 }
 
-func (c *Client) fetchActiveSession() (*Session, error) {
-	rawSessions, err := c.source.Sessions()
-	if err != nil {
-		return nil, err
-	}
+func (c *Client) selectActiveSession(rawSessions []RawSession) *Session {
 	slog.Debug("Found sessions", "count", len(rawSessions))
 
 	for _, username := range c.usernames {
 		for i := range rawSessions {
 			rs := &rawSessions[i]
 			if rs.UserName == username && rs.IsValid() && c.isDeviceAllowed(rs) {
-				return rs.Build(), nil
+				return rs.Build()
 			}
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 func (c *Client) isDeviceAllowed(rs *RawSession) bool {

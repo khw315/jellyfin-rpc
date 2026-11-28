@@ -8,7 +8,8 @@ Project-specific instructions for agents working on `github.com/khw315/jellyfin-
   - `internal/discordipc`: Binary Discord IPC client (Windows `\\.\pipe\discord-ipc-0..9` and Unix/Flatpak/Snap sockets). Must preserve `type` (`ActivityType`) and `status_display_type` (`Name`/`State`/`Details`) fields on `SET_ACTIVITY`.
   - `internal/imgproc`: Square 1:1 artwork processor (Lanczos3 resize, blurred background or transparent rounded corners, PNG output, JPEG/PNG/GIF/WebP decode).
   - `pkg/jellyfinrpc`: Core library built around small behavioral interfaces (`PresenceSender`, `SessionSource`, `MediaFormatter`, `ImageHost`). Extend media formatting by adding a `MediaFormatter`; extend artwork hosting by adding an `ImageHost`.
-  - `cmd/jellyfin-rpc`: CLI entry point, polymorphic `main.json` loader, hot-reload loop, `--check` diagnostics, and fork update checker (`-tags noupdates` to disable).
+  - `internal/installer`: Zero-dependency OOP/SOLID installer (`PlatformInfo`, `Downloader`, `ServiceManager`, `ConfigWizard`, `Manager`) powering `jellyfin-rpc install`, `update`, and `uninstall`.
+  - `cmd/jellyfin-rpc`: CLI entry point, `install`/`update`/`uninstall` subcommands, polymorphic `main.json` loader, hot-reload loop, `--check` diagnostics, and fork update checker (`-tags noupdates` to disable).
 
 ## Backward Compatibility
 - Maintain 100% compatibility with existing `main.json` and `urls.json` files from upstream `JustRadical/jellyfin-rpc`:

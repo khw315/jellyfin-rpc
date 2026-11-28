@@ -11,42 +11,45 @@ Step-by-step guide to automatically download the prebuilt **Jellyfin-RPC** binar
 
 ---
 
-## Quick Install (All Platforms — Single Script)
+## Quick Install (Zero Dependencies — Recommended)
 
-Requires **Python 3.8+** (standard library only, no third-party packages). Automatically detects Windows, Linux (`x86_64`/`arm64`/`arm32`), or macOS (`arm64`/`x86_64`), downloads the latest prebuilt binary from GitHub Releases, creates `main.json` if missing, and registers a background user service.
+Uses only built-in OS tools (PowerShell on Windows, `curl` + `sh` on Linux/macOS — **no Python or Go required**). Downloads the latest prebuilt binary from GitHub Releases, runs the interactive `main.json` wizard, and registers a native background service.
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py -OutFile installer.py
-python installer.py
+irm https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/install.ps1 | iex
 ```
 
-**Linux / macOS (interactive):**
+**Linux / macOS:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py -o installer.py
-python3 installer.py
+curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/install.sh | sh
 ```
 
-**Non-interactive (auto-download + enable background service):**
+**Non-interactive install (Linux / macOS):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py | python3 - --yes
+curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/install.sh | sh -s -- --yes
 ```
 
-**Update to the latest release (preserves `main.json` and restarts the existing service):**
+**Update to the latest release (no scripts needed — preserves `main.json` and restarts service):**
 ```powershell
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py -OutFile installer.py
-python installer.py --update
+# Windows
+& "$env:LOCALAPPDATA\jellyfin-rpc\jellyfin-rpc.exe" update
 ```
 ```bash
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py | python3 - --update
+~/.local/bin/jellyfin-rpc update
 ```
 
 **Uninstall (all platforms):**
+```powershell
+# Windows
+& "$env:LOCALAPPDATA\jellyfin-rpc\jellyfin-rpc.exe" uninstall          # keeps main.json
+& "$env:LOCALAPPDATA\jellyfin-rpc\jellyfin-rpc.exe" uninstall --purge  # also removes config directory
+```
 ```bash
-python3 installer.py --uninstall          # keeps main.json
-python3 installer.py --uninstall --purge  # also removes config directory
+# Linux / macOS
+~/.local/bin/jellyfin-rpc uninstall          # keeps main.json
+~/.local/bin/jellyfin-rpc uninstall --purge  # also removes config directory
 ```
 
 ---

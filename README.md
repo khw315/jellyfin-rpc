@@ -23,33 +23,30 @@ Display what you are currently watching or listening to on **Jellyfin** as your 
 
 See [INSTALLATIONS.md](./INSTALLATIONS.md) for full step-by-step instructions to automatically download the prebuilt binary from [GitHub Releases](https://github.com/khw315/jellyfin-rpc/releases/latest) and register it as a background service.
 
-Quick install using the multiplatform script (Python 3.8+, stdlib only):
+Quick install (**zero dependencies** — no Python or Go required):
 
 - **Windows (PowerShell):**
   ```powershell
-  irm https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py -OutFile installer.py
-  python installer.py
+  irm https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/install.ps1 | iex
   ```
 - **Linux / macOS:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py -o installer.py
-  python3 installer.py
+  curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/install.sh | sh
   ```
 
 ## Updating
 
 Jellyfin-RPC checks for new releases at startup and every 24 hours, displaying a subtle notice in the Discord artwork hover tooltip (`Jellyfin-RPC vX.Y.Z — Update vA.B.C available`) when a newer version is released.
 
-To update the binary while preserving `main.json` and restarting your existing background service:
+To self-update the binary while preserving `main.json` and restarting your existing background service:
 
 - **Windows (PowerShell):**
   ```powershell
-  irm https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py -OutFile installer.py
-  python installer.py --update
+  & "$env:LOCALAPPDATA\jellyfin-rpc\jellyfin-rpc.exe" update
   ```
 - **Linux / macOS:**
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py | python3 - --update
+  ~/.local/bin/jellyfin-rpc update
   ```
 
 ## Configuration

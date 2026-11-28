@@ -16,7 +16,8 @@ Display what you are currently watching or listening to on **Jellyfin** as your 
 - **Flexible display templates:** Supports legacy array/CSV formats and custom `{details_text, state_text, image_text}` templates.
 - **Artwork & image hosting:** Direct Jellyfin artwork URLs, Imgur upload, permanent **Catbox.moe** upload, or Litterbox (72h TTL with auto-pruning cache), with built-in square image processing (blurred background or transparent rounded corners).
 - **Filtering & Hot-Reload:** Multi-username priority matching, ThemeSong filtering, media type / library / **device** blacklists & whitelists, and automatic `main.json` hot-reload without restarting the service.
-- **Diagnostics & Cross-platform:** Built-in `--check` health check and static pure-Go binaries (`CGO_ENABLED=0`) for Windows, Linux (`x86_64`, `arm64`, `arm32`), and macOS (`arm64`, `x86_64`), including Flatpak/Snap Discord socket detection on Linux.
+- **Real-time WebSocket + HTTP Fallback:** Streams live Jellyfin playback events over `/socket` (`SessionsStart`) for near-instant play/pause/seek/stop updates with smart Discord rate-limit deduplication, and automatically falls back to HTTP polling if WebSocket is unavailable (disable via `"realtime": false`).
+- **Diagnostics & Cross-platform:** Built-in `--check` health check (config, HTTP API, WebSocket, Discord IPC) and static pure-Go binaries (`CGO_ENABLED=0`) for Windows, Linux (`x86_64`, `arm64`, `arm32`), and macOS (`arm64`, `x86_64`), including Flatpak/Snap Discord socket detection on Linux.
 
 ## Installation
 

@@ -3,7 +3,7 @@
 Project-specific instructions for agents working on `github.com/khw315/jellyfin-rpc`.
 
 ## Architecture & Design Invariants
-- **Go 1.27.4, pure Go (`CGO_ENABLED=0`)**: Keep external dependencies minimal (currently only `github.com/disintegration/imaging` and `golang.org/x/image`). Prefer standard library (`flag`, `log/slog`, `net/http`, `os.OpenFile` for Windows named pipes).
+- **Go 1.27.4, pure Go (`CGO_ENABLED=0`)**: Keep external dependencies minimal (currently only `github.com/disintegration/imaging`, `golang.org/x/image`, and `github.com/coder/websocket`). Prefer standard library (`flag`, `log/slog`, `net/http`, `os.OpenFile` for Windows named pipes).
 - **OOP & SOLID package layout**:
   - `internal/discordipc`: Binary Discord IPC client (Windows `\\.\pipe\discord-ipc-0..9` and Unix/Flatpak/Snap sockets). Must preserve `type` (`ActivityType`) and `status_display_type` (`Name`/`State`/`Details`) fields on `SET_ACTIVITY`.
   - `internal/imgproc`: Square 1:1 artwork processor (Lanczos3 resize, blurred background or transparent rounded corners, PNG output, JPEG/PNG/GIF/WebP decode).

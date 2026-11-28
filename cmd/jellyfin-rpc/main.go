@@ -276,6 +276,10 @@ func startWSWatcher(parent context.Context, conf Config, wsCh chan []jellyfinrpc
 }
 
 func main() {
+	if handled, code := maybeRunSubcommand(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+
 	args := parseArgs()
 	if args.showVersion {
 		fmt.Printf("jellyfin-rpc %s\n", jellyfinrpc.Version)

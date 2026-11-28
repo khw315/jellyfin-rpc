@@ -199,18 +199,26 @@ def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
 
     print("----------Images----------")
     imgur = None
+    catbox = None
     images = None
     if confirm("Do you want images?", default=False):
         imgur_images = bool(confirm("Do you want to use imgur for images?", default=False, direct=True))
+        catbox_images = False
         litterbox_images = False
         if imgur_images:
             client_id = input("Enter your imgur client id: ").strip()
             imgur = {"client_id": client_id}
+        elif confirm("Do you want to use catbox (permanent) for images?", default=False):
+            catbox_images = True
+            userhash = input("Enter your catbox userhash (optional, press enter to skip): ").strip() or None
+            if userhash:
+                catbox = {"userhash": userhash}
         else:
-            litterbox_images = bool(confirm("Do you want to use litterbox for images?", default=False, direct=True))
+            litterbox_images = bool(confirm("Do you want to use litterbox (72h) for images?", default=False, direct=True))
         images = {
             "enable_images": True,
             "imgur_images": imgur_images,
+            "catbox_images": catbox_images,
             "litterbox_images": litterbox_images,
         }
 
@@ -218,6 +226,7 @@ def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
         "jellyfin": jellyfin,
         "discord": {"application_id": appid, "buttons": buttons, "show_paused": show_paused},
         "imgur": imgur,
+        "catbox": catbox,
         "images": images,
     }
 

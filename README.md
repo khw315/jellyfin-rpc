@@ -12,11 +12,11 @@ Display what you are currently watching or listening to on **Jellyfin** as your 
 ## Features
 
 - **All Jellyfin media types:** Movies, TV Episodes (including multi-episode ranges), Music, Live TV, Books, and Audiobooks.
-- **Full Discord Rich Presence:** Watching/Listening activity types, `status_display_type` (`name`, `state`, `details`), live progress timestamps, paused indicator, and dynamic/custom buttons (up to 2).
+- **Full Discord Rich Presence:** Watching/Listening activity types, per-media & global `status_display_type` (`name`, `state`, `details`), live progress timestamps, paused indicator with optional `pause_timeout`, and dynamic/custom buttons (up to 2).
 - **Flexible display templates:** Supports legacy array/CSV formats and custom `{details_text, state_text, image_text}` templates.
-- **Artwork & image hosting:** Direct Jellyfin artwork URLs, Imgur upload + local cache, or Litterbox (72h TTL) upload + auto-refresh cache, with built-in square image processing (blurred background or transparent rounded corners).
-- **Filtering:** Multi-username priority matching, ThemeSong filtering, and media type / library blacklists (with 1h virtual folder cache).
-- **Cross-platform:** Static pure-Go binaries (`CGO_ENABLED=0`) for Windows, Linux (`x86_64`, `arm64`, `arm32`), and macOS (`arm64`, `x86_64`), including Flatpak/Snap Discord socket detection on Linux.
+- **Artwork & image hosting:** Direct Jellyfin artwork URLs, Imgur upload, permanent **Catbox.moe** upload, or Litterbox (72h TTL with auto-pruning cache), with built-in square image processing (blurred background or transparent rounded corners).
+- **Filtering & Hot-Reload:** Multi-username priority matching, ThemeSong filtering, media type / library / **device** blacklists & whitelists, and automatic `main.json` hot-reload without restarting the service.
+- **Diagnostics & Cross-platform:** Built-in `--check` health check and static pure-Go binaries (`CGO_ENABLED=0`) for Windows, Linux (`x86_64`, `arm64`, `arm32`), and macOS (`arm64`, `x86_64`), including Flatpak/Snap Discord socket detection on Linux.
 
 ## Installation
 
@@ -51,6 +51,7 @@ Default config locations:
 | `-i`, `--image-urls-file` | OS default `urls.json` | Path to Imgur/Litterbox URL cache file |
 | `-t`, `--wait-time` | `7` | Seconds to wait between polling loops |
 | `-v`, `--log-level` | `info` | `trace`, `debug`, `info`, `warn`, `error`, `off` (overridden by `JELLYFIN_RPC_LOG` or `RUST_LOG`) |
+| `--check` | `false` | Verify `main.json`, Jellyfin API, and Discord IPC connection, then exit |
 | `-V`, `--version` | — | Print version |
 
 ## Development

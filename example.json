@@ -46,6 +46,7 @@
     "images": {
         "enable_images": true,
         "imgur_images": true,
+        "catbox_images": false,
         "litterbox_images": false,
         "process_images": true,
         "size": 512,

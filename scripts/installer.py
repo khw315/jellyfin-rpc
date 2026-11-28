@@ -1,23 +1,36 @@
 #!/usr/bin/env python3
+"""Multiplatform interactive installer for Jellyfin-RPC (Windows, Linux, macOS).
 
-# Thanks to https://github.com/pogmommy for making the original macOS installer
-# Thanks to https://github.com/xenoncolt for making the original Windows installer
-# Their contributions made this universal script a lot easier to produce.
+Preserves the full interactive configuration wizard from main while downloading
+prebuilt binaries from khw315/jellyfin-rpc GitHub Releases and registering a
+background user service.
+"""
 
+from __future__ import annotations
+
+import argparse
 import json
 import os
-import subprocess
 import platform
-from time import sleep
+import shutil
+import stat
+import subprocess
 import sys
+import urllib.request
+from pathlib import Path
+
+REPO = "khw315/jellyfin-rpc"
+BRANCH = "main"
+SERVICE_NAME = "jellyfin-rpc"
+WINDOWS_TASK_NAME = "Jellyfin-RPC"
+MACOS_LABEL = "com.khw315.jellyfin-rpc"
 
 
-# customizable confirm prompt
-def confirm(message: str = "Continue", default: bool | None = None, direct: bool | None = None) -> bool:
+def confirm(message: str = "Continue", default: bool | None = None, direct: bool | None = None) -> bool | None:
     prompts = {True: "(Y/n)", False: "(y/N)", None: "(y/n)"}
     full_message = f"{message} {prompts[default]}: "
 
-    valid_inputs = {"y": True, "yes": True, "n": False, "no": False}
+    valid_inputs: dict[str, bool] = {"y": True, "yes": True, "n": False, "no": False}
     if default is not None:
         valid_inputs[""] = default
 
@@ -30,135 +43,113 @@ def confirm(message: str = "Continue", default: bool | None = None, direct: bool
     return output
 
 
-path = ""
+def split_csv(raw: str) -> list[str] | None:
+    items = [item.strip() for item in raw.split(",") if item.strip()]
+    return items if items else None
 
-if platform.system() != "Windows":
-    if os.environ.get("XDG_CONFIG_HOME"):
-        path = os.environ["XDG_CONFIG_HOME"].removesuffix("/") + "/jellyfin-rpc/"
-    else:
-        path = os.environ["HOME"].removesuffix("/") + "/.config/jellyfin-rpc/"
 
-    subprocess.run(["mkdir", "-p", path])
-else:
-    path = os.environ["APPDATA"].removesuffix("\\") + "\\jellyfin-rpc\\"
-    subprocess.run(
-        ["powershell", "-NoProfile", "-Command", f'mkdir "{path}"'],
-        stdout=subprocess.DEVNULL,
-    )
+def detect_binary() -> tuple[str, str]:
+    system = platform.system()
+    machine = platform.machine().lower()
 
-print("""
-Welcome to the Jellyfin-RPC installer
-[https://github.com/Radiicall/jellyfin-rpc#Setup]
-""")
+    if system == "Windows":
+        if machine in ("amd64", "x86_64"):
+            return "windows", "jellyfin-rpc.exe"
+    elif system == "Darwin":
+        if machine in ("arm64", "aarch64"):
+            return "darwin", "jellyfin-rpc-arm64-darwin"
+        if machine in ("x86_64", "amd64"):
+            return "darwin", "jellyfin-rpc-x86_64-darwin"
+    elif system == "Linux":
+        if machine in ("x86_64", "amd64"):
+            return "linux", "jellyfin-rpc-x86_64-linux"
+        if machine in ("aarch64", "arm64", "armv8l"):
+            return "linux", "jellyfin-rpc-arm64-linux"
+        if machine.startswith("armv7") or machine.startswith("arm"):
+            return "linux", "jellyfin-rpc-arm32-linux"
 
-config_path = path + "main.json"
-use_existing = False
+    sys.exit(f"Unsupported platform: {system} ({machine})")
 
-if os.path.isfile(config_path):
-    print(f"Found existing config: {config_path}")
 
-    if "--use-existing-config" in sys.argv:
-        print("Using existing config")
-        use_existing = True
+def get_paths(os_kind: str) -> tuple[Path, Path]:
+    if os_kind == "windows":
+        install_dir = Path(os.environ["LOCALAPPDATA"]) / "jellyfin-rpc"
+        config_dir = Path(os.environ["APPDATA"]) / "jellyfin-rpc"
+        return install_dir / "jellyfin-rpc.exe", config_dir
 
-    else:
-        use_existing = confirm(message="Use existing config?", default=False)
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    config_base = Path(xdg) if xdg else Path.home() / ".config"
+    return Path.home() / ".local" / "bin" / "jellyfin-rpc", config_base / "jellyfin-rpc"
 
-if not use_existing:
+
+def download_file(url: str, dest: Path, executable: bool = False) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".tmp")
+    print(f"Downloading {url} -> {dest}")
+    req = urllib.request.Request(url, headers={"User-Agent": "jellyfin-rpc-installer"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
+        shutil.copyfileobj(resp, out)
+    if executable:
+        tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    os.replace(tmp, dest)
+
+
+def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, check=check, text=True, capture_output=True)
+
+
+def interactive_configure(config_path: Path, use_existing_flag: bool) -> None:
+    print(f"\nWelcome to the Jellyfin-RPC installer\n[https://github.com/{REPO}]\n")
+
+    if config_path.is_file():
+        print(f"Found existing config: {config_path}")
+        if use_existing_flag or confirm("Use existing config?", default=False):
+            print("Using existing config")
+            return
+
     print("----------Jellyfin----------")
-    url = input("URL (include http/https): ")
-    api_key = input(f"API key [Create one here: {url}/web/index.html#/dashboard/keys]: ")
-    print(
-        "Enter a single username or enter multiple usernames in a comma separated list."
-    )
-    username = input("username[s]: ").split(",")
+    url = input("URL (include http/https): ").strip()
+    api_key = input(f"API key [Create one here: {url.rstrip('/')}/web/index.html#/dashboard/keys]: ").strip()
+    print("Enter a single username or enter multiple usernames in a comma separated list.")
+    username = split_csv(input("username[s]: ")) or [""]
 
     self_signed_cert = None
     if url.startswith("https://"):
-        self_signed_cert = confirm(
-            message="Are you using a self signed certificate?", default=False, direct=True
-        )
+        self_signed_cert = confirm("Are you using a self signed certificate?", default=False, direct=True)
 
-    print(
-        "If you dont want anything else you can just press enter through all of these"
-    )
+    print("If you dont want anything else you can just press enter through all of these")
 
-    music = confirm(message="Do you want to customize music display?", default=False)
-    if music:
-        print("Enter what you would like to be shown in a comma seperated list")
+    music = None
+    if confirm("Do you want to customize music display?", default=False):
+        print("Enter what you would like to be shown in a comma separated list")
         print("Remember that it will show in the order you type it in")
         print("Valid options are year, album and/or genres")
-        display = input("[Default: genres]: ").split(",")
-
+        display = split_csv(input("[Default: genres]: "))
         print("Choose the separator between the artist name and the info")
-        separator = input("[Default: -]: ")
-
-        if display == "":
-            display = None
-        if separator == "":
-            separator = None
-
+        separator = input("[Default: -]: ").strip() or None
         music = {"display": display, "separator": separator}
-    else:
-        music = None
 
-    movies = confirm(message="Do you want to customize movie display?", default=False)
-    if movies:
-        print("Enter what you would like to be shown in a comma seperated list")
+    movies = None
+    if confirm("Do you want to customize movie display?", default=False):
+        print("Enter what you would like to be shown in a comma separated list")
         print("Remember that it will show in the order you type it in")
         print("Valid options are year, critic-score, community-score and/or genres")
-        display = input("[Default: genres]: ").split(",")
-
-        print("Choose the separator between the artist name and the info")
-        separator = input("[Default: -]: ")
-
-        if display == "":
-            display = None
-        if separator == "":
-            separator = None
-
+        display = split_csv(input("[Default: genres]: "))
+        print("Choose the separator between the info")
+        separator = input("[Default: -]: ").strip() or None
         movies = {"display": display, "separator": separator}
-    else:
-        movies = None
 
-    blacklist = confirm(
-        message="Do you want to blacklist media types or libraries?", default=False
-    )
-    if blacklist:
-        print(
-            "You will first type in what media types to blacklist, this should be a comma separated list WITHOUT SPACES"
-        )
-        print(
-            "then after that you can choose what libraries to blacklist, this should ALSO be a comma separated list,"
-        )
-        print(
-            "there should be no spaces before or after the commas but there can be spaces in the names of libraries"
-        )
-        sleep(2)
-
+    blacklist = None
+    if confirm("Do you want to blacklist media types or libraries?", default=False):
         print("Media types 1/2")
-        media_types = input(
-            "Valid types are music, movie, episode and/or livetv [Default: ]: "
-        ).split(",")
-
+        media_types = split_csv(input("Valid types are music, movie, episode and/or livetv [Default: ]: "))
         print("Libraries 2/2")
-        libraries = input("Enter libraries to blacklist [Default: ]: ").split(",")
-
+        libraries = split_csv(input("Enter libraries to blacklist [Default: ]: "))
         blacklist = {"media_types": media_types, "libraries": libraries}
-    else:
-        blacklist = None
 
-    show_simple = not confirm(
-        message="Do you want to see episode names in the activity?", default=True, direct=None
-    )
-
-    append_prefix = confirm(
-        "Do you want to add a leading 0 to season and episode numbers?", default=False, direct=True
-    )
-
-    add_divider = confirm(
-        "Do you want to add a divider between numbers, ex. S01 - E01?", default=False, direct=True
-    )
+    show_simple = not confirm("Do you want to see episode names in the activity?", default=True)
+    append_prefix = confirm("Do you want to add a leading 0 to season and episode numbers?", default=False, direct=True)
+    add_divider = confirm("Do you want to add a divider between numbers, ex. S01 - E01?", default=False, direct=True)
 
     jellyfin = {
         "url": url,
@@ -174,269 +165,204 @@ if not use_existing:
     }
 
     print("----------Discord----------")
-
-    appid = input("Enter your discord application ID [Default: 1053747938519679018]: ")
-    if appid == "":
-        appid = None
-
-    show_paused = confirm(message="Do you want to show paused videos?", default=True, direct=True)
+    appid = input("Enter your discord application ID [Default: 1053747938519679018]: ").strip() or None
+    show_paused = confirm("Do you want to show paused videos?", default=True, direct=True)
 
     print("----------Buttons----------")
-
-    buttons = confirm(message="Do you want custom buttons?", default=False)
-    if buttons:
+    buttons = None
+    if confirm("Do you want custom buttons?", default=False):
         buttons = []
-
-        print(
-            "If you want one button to continue being dynamic then you have to specifically enter dynamic into both name and url fields"
-        )
-        print(
-            "If you dont want any buttons to appear then you can leave everything blank here and it wont show anything."
-        )
-
-        print("Button 1/2")
-        name = input("Choose what the button will show [Default: dynamic]: ")
-        url = input("Choose where the button will direct to [Default: dynamic]: ")
-
-        if name != "" and url != "":
-            buttons.append({"name": name, "url": url})
-
-        print("Button 2/2")
-        name = input("Choose what the button will show [Default: dynamic]: ")
-        url = input("Choose where the button will direct to [Default: dynamic]: ")
-
-        if name != "" and url != "":
-            buttons.append({"name": name, "url": url})
-    else:
-        buttons = None
+        print("Enter 'dynamic' for both name and url to keep a button dynamic, or leave blank for no button.")
+        for idx in (1, 2):
+            print(f"Button {idx}/2")
+            name = input("Choose what the button will show [Default: dynamic]: ").strip()
+            btn_url = input("Choose where the button will direct to [Default: dynamic]: ").strip()
+            if name and btn_url:
+                buttons.append({"name": name, "url": btn_url})
 
     print("----------Images----------")
-    images = confirm(message="Do you want images?", default=False)
-    if images:
-        imgur_images = confirm("Do you want to use imgur for images?", default=False, direct=True)
+    imgur = None
+    images = None
+    if confirm("Do you want images?", default=False):
+        imgur_images = bool(confirm("Do you want to use imgur for images?", default=False, direct=True))
         litterbox_images = False
         if imgur_images:
-            client_id = input("Enter your imgur client id: ")
+            client_id = input("Enter your imgur client id: ").strip()
             imgur = {"client_id": client_id}
         else:
-            litterbox_images = confirm("Do you want to use litterbox for images?", default=False, direct=True)
-            imgur = None
-
+            litterbox_images = bool(confirm("Do you want to use litterbox for images?", default=False, direct=True))
         images = {
             "enable_images": True,
             "imgur_images": imgur_images,
             "litterbox_images": litterbox_images,
         }
-    else:
-        imgur = None
-        images = None
-
-    discord = {"application_id": appid, "buttons": buttons, "show_paused": show_paused}
 
     config = {
         "jellyfin": jellyfin,
-        "discord": discord,
+        "discord": {"application_id": appid, "buttons": buttons, "show_paused": show_paused},
         "imgur": imgur,
         "images": images,
     }
 
-    print(f"\nPlacing config in '{path}'")
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    print(f"\nPlaced config at '{config_path}'")
 
-    file = open(config_path, "w")
-    file.write(json.dumps(config, indent=2))
-    file.close()
 
-if "--no-install" in sys.argv:
-    print("Skipping installation")
-    exit(0)
+# --- Service management per OS ---
 
-continue_setup = confirm(message="Do you want to download Jellyfin-RPC?", default=True)
-if not continue_setup:
-    print("Exiting...")
-    exit(0)
+def stop_service(os_kind: str) -> None:
+    if os_kind == "windows":
+        run(["powershell", "-NoProfile", "-Command",
+             f"Stop-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -ErrorAction SilentlyContinue"], check=False)
+    elif os_kind == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / f"{MACOS_LABEL}.plist"
+        run(["launchctl", "bootout", f"gui/{os.getuid()}", str(plist)], check=False)
+    elif shutil.which("systemctl"):
+        run(["systemctl", "--user", "stop", f"{SERVICE_NAME}.service"], check=False)
 
-print("\nDownloading Jellyfin-RPC")
 
-if platform.system() == "Windows":
-    subprocess.run(
-        [
-            "curl",
-            "-o",
-            path + "jellyfin-rpc.exe",
-            "-L",
-            "https://github.com/Radiicall/jellyfin-rpc/releases/latest/download/jellyfin-rpc.exe",
-        ]
-    )
-
-    autostart = confirm(
-        message="Do you want to autostart Jellyfin-RPC at login?", default=False
-    )
-    if autostart:
-        if os.path.isfile(path + "winsw.exe"):
-            print(
-                "The script will prompt for administrator to remove the already installed service"
-            )
-            sleep(1)
-            subprocess.run([path + "winsw.exe", "uninstall"])
-
-        subprocess.run(
-            [
-                "curl",
-                "-o",
-                path + "winsw.exe",
-                "-L",
-                "https://github.com/winsw/winsw/releases/latest/download/WinSW-x64.exe",
-            ]
+def install_service(os_kind: str, bin_path: Path) -> None:
+    if os_kind == "windows":
+        ps = (
+            f"$Action = New-ScheduledTaskAction -Execute '{bin_path}';"
+            f"$Trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
+            f"$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries "
+            f"-DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) "
+            f"-ExecutionTimeLimit ([TimeSpan]::Zero);"
+            f"Register-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -Action $Action "
+            f"-Trigger $Trigger -Settings $Settings -Force | Out-Null;"
+            f"Start-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}'"
         )
+        run(["powershell", "-NoProfile", "-Command", ps])
+        print(f"Autostart set up via Windows Scheduled Task '{WINDOWS_TASK_NAME}'.")
+        return
 
-        content = f"""<service>
-    <id>jellyfin-rpc</id>
-    <name>Jellyfin-RPC</name>
-    <description>This service is running Jellyfin-RPC for rich presence support</description>
-    <executable>{path}jellyfin-rpc.exe</executable>
-    <arguments>-c {path}main.json -i {path}urls.json</arguments>
-</service>"""
-
-        file = open(path + "winsw.xml", "w")
-        file.write(content)
-        file.close()
-
-        print(
-            "The program will now ask you for administrator rights twice, this is so the service can be installed!"
-        )
-        print("waiting 5 seconds")
-        sleep(5)
-
-        subprocess.run([path + "winsw.exe", "install"])
-        subprocess.run([path + "winsw.exe", "start"])
-
-        print(
-            "Autostart has been set up, jellyfin-rpc should now launch at login\nas long as there are no issues with the configuration"
-        )
-
-
-elif platform.system() == "Darwin":
-    file = f"https://github.com/Radiicall/jellyfin-rpc/releases/latest/download/jellyfin-rpc-{platform.machine()}-darwin"
-    subprocess.run(["curl", "-o", "/usr/local/bin/jellyfin-rpc", "-L", file])
-    subprocess.run(["chmod", "+x", "/usr/local/bin/jellyfin-rpc"])
-
-    autostart = confirm(
-        message="Do you want to autostart Jellyfin-RPC at login?", default=False
-    )
-    if autostart:
-        if subprocess.run(["pgrep", "-xq", "--", "'jellyfin-rpc'"]).returncode == 0:
-            subprocess.run(["killall", "jellyfin-rpc"])
-
-        if (
-            "Jellyfin-RPC"
-            in subprocess.Popen("launchctl list", shell=True, stdout=subprocess.PIPE)
-            .stdout.read()
-            .decode()
-        ):
-            subprocess.run(["launchctl", "remove", "Jellyfin-RPC"])
-
-        content = """<?xml version="1.0" encoding="UTF-8"?>
+    if os_kind == "darwin":
+        run(["xattr", "-d", "com.apple.quarantine", str(bin_path)], check=False)
+        plist = Path.home() / "Library" / "LaunchAgents" / f"{MACOS_LABEL}.plist"
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        log_path = Path.home() / "Library" / "Logs" / "jellyfin-rpc.log"
+        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-    <dict>
-        <key>Label</key>
-        <string>Jellyfin-RPC</string>
-        <key>Program</key>
-        <string>/usr/local/bin/jellyfin-rpc</string>
-        <key>RunAtLoad</key>
-        <true/>
-        <key>StandardErrorPath</key>
-        <string>/tmp/jellyfinrpc.local.stderr.txt</string>
-        <key>StandardOutPath</key>
-        <string>/tmp/jellyfinrpc.local.stdout.txt</string>
-    </dict>
-</plist>"""
+<dict>
+  <key>Label</key><string>{MACOS_LABEL}</string>
+  <key>ProgramArguments</key><array><string>{bin_path}</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>{log_path}</string>
+  <key>StandardErrorPath</key><string>{log_path}</string>
+</dict>
+</plist>
+""", encoding="utf-8")
+        run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)])
+        print(f"Autostart set up via macOS LaunchAgent '{MACOS_LABEL}'.")
+        return
 
-        path = os.environ["HOME"] + "/Library/LaunchAgents/jellyfinrpc.local.plist"
-
-        file = open(path, "w")
-        file.write(content)
-        file.close()
-
-        subprocess.run(["chmod", "644", path])
-        subprocess.run(["launchctl", "load", path])
-
-        print("Jellyfin RPC is now set up to start at login.")
-        print(
-            "If needed, you can run Jellyfin RPC at any time by running 'jellyfin-rpc' in a terminal."
-        )
-
-else:
-    # If ARM64
-    if "aarch64" in platform.machine().lower() or "armv8" in platform.machine().lower():
-        linux_binary = "jellyfin-rpc-arm64-linux"
-    # Else If ARM32
-    elif "aarch" in platform.machine().lower() or "arm" in platform.machine().lower():
-        linux_binary = "jellyfin-rpc-arm32-linux"
-    else:
-        linux_binary = "jellyfin-rpc-x86_64-linux"
-
-    subprocess.run(
-        ["mkdir", "-p", os.environ["HOME"].removesuffix("/") + "/.local/bin"]
-    )
-    subprocess.run(
-        [
-            "curl",
-            "-o",
-            os.environ["HOME"].removesuffix("/") + "/.local/bin/jellyfin-rpc",
-            "-L",
-            f"https://github.com/Radiicall/jellyfin-rpc/releases/latest/download/{linux_binary}",
-        ]
-    )
-    subprocess.run(
-        [
-            "chmod",
-            "+x",
-            os.environ["HOME"].removesuffix("/") + "/.local/bin/jellyfin-rpc",
-        ]
-    )
-
-    if os.environ.get("XDG_CONFIG_HOME"):
-        path = (
-            os.environ["XDG_CONFIG_HOME"].removesuffix("/")
-            + "/systemd/user/jellyfin-rpc.service"
-        )
-    else:
-        path = (
-            os.environ["HOME"].removesuffix("/")
-            + "/.config/systemd/user/jellyfin-rpc.service"
-        )
-
-    autostart = confirm(
-        message="Do you want to autostart Jellyfin-RPC at login using systemd?", default=False
-    )
-    if autostart:
-        print(f"\nSetting up service file in {path}")
-
-        subprocess.run(["mkdir", "-p", path.removesuffix("jellyfin-rpc.service")])
-
-        content = f"""[Unit]
+    if shutil.which("systemctl"):
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        unit_dir = (Path(xdg) if xdg else Path.home() / ".config") / "systemd" / "user"
+        unit_dir.mkdir(parents=True, exist_ok=True)
+        unit = unit_dir / f"{SERVICE_NAME}.service"
+        unit.write_text(f"""[Unit]
 Description=Jellyfin-RPC Service
-Documentation=https://github.com/Radiicall/jellyfin-rpc
-After=network.target
+Documentation=https://github.com/{REPO}
+After=network-online.target
 
 [Service]
 Type=simple
-ExecStart={os.environ["HOME"].removesuffix("/") + "/.local/bin/jellyfin-rpc"}
+ExecStart={bin_path}
 Restart=on-failure
+RestartSec=5
 
 [Install]
-WantedBy=default.target"""
+WantedBy=default.target
+""", encoding="utf-8")
+        run(["systemctl", "--user", "daemon-reload"])
+        run(["systemctl", "--user", "enable", "--now", f"{SERVICE_NAME}.service"])
+        print(f"Autostart set up via systemd user service '{SERVICE_NAME}.service'.")
+    else:
+        entry = f"@reboot {bin_path} >/tmp/jellyfin-rpc.log 2>&1 &"
+        cur = run(["crontab", "-l"], check=False).stdout
+        if str(bin_path) not in cur:
+            new_cron = (cur.rstrip("\n") + "\n" + entry + "\n").lstrip("\n")
+            subprocess.run(["crontab", "-"], input=new_cron, text=True, check=True)
+        subprocess.Popen([str(bin_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        print("Registered @reboot crontab entry and started Jellyfin-RPC in background.")
 
-        file = open(path, "w")
-        file.write(content)
-        file.close()
 
-        subprocess.run(["systemctl", "--user", "daemon-reload"])
-        subprocess.run(
-            ["systemctl", "--user", "enable", "--now", "jellyfin-rpc.service"]
-        )
+def uninstall(os_kind: str, bin_path: Path, config_dir: Path, purge: bool) -> None:
+    stop_service(os_kind)
+    if os_kind == "windows":
+        run(["powershell", "-NoProfile", "-Command",
+             f"Unregister-ScheduledTask -TaskName '{WINDOWS_TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue"],
+            check=False)
+    elif os_kind == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / f"{MACOS_LABEL}.plist"
+        plist.unlink(missing_ok=True)
+    elif shutil.which("systemctl"):
+        run(["systemctl", "--user", "disable", "--now", f"{SERVICE_NAME}.service"], check=False)
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        unit = (Path(xdg) if xdg else Path.home() / ".config") / "systemd" / "user" / f"{SERVICE_NAME}.service"
+        unit.unlink(missing_ok=True)
+        run(["systemctl", "--user", "daemon-reload"], check=False)
 
-        print("Jellyfin-RPC is now set up to start at login.")
+    bin_path.unlink(missing_ok=True)
+    if purge and config_dir.exists():
+        shutil.rmtree(config_dir)
+    print("Uninstall complete!" + (" Config purged." if purge else f" Config kept at {config_dir}"))
 
-print("Installation complete!")
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Multiplatform Jellyfin-RPC interactive installer & service manager")
+    parser.add_argument("--use-existing-config", action="store_true", help="Reuse existing main.json without prompting")
+    parser.add_argument("--no-install", action="store_true", help="Only generate config and skip binary download")
+    parser.add_argument("--no-service", action="store_true", help="Skip background service registration")
+    parser.add_argument("--yes", "-y", action="store_true", help="Non-interactive install (download example config if missing and enable service)")
+    parser.add_argument("--version", default="latest", help="Release tag to download (default: latest)")
+    parser.add_argument("--uninstall", action="store_true", help="Stop and remove service & binary")
+    parser.add_argument("--purge", action="store_true", help="Also delete config directory when used with --uninstall")
+    args = parser.parse_args()
+
+    os_kind, asset = detect_binary()
+    bin_path, config_dir = get_paths(os_kind)
+    config_path = config_dir / "main.json"
+
+    if args.uninstall:
+        uninstall(os_kind, bin_path, config_dir, args.purge)
+        return
+
+    if args.yes:
+        if not config_path.exists():
+            download_file(f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/example.json", config_path)
+            print(f"Created example config at {config_path}")
+    else:
+        interactive_configure(config_path, args.use_existing_config)
+
+    if args.no_install:
+        print("Skipping installation")
+        return
+
+    if not args.yes and not confirm("Do you want to download Jellyfin-RPC?", default=True):
+        print("Exiting...")
+        return
+
+    print("\nDownloading Jellyfin-RPC")
+    stop_service(os_kind)
+    base = (
+        f"https://github.com/{REPO}/releases/latest/download"
+        if args.version == "latest"
+        else f"https://github.com/{REPO}/releases/download/{args.version}"
+    )
+    download_file(f"{base}/{asset}", bin_path, executable=(os_kind != "windows"))
+
+    if not args.no_service:
+        if args.yes or confirm("Do you want to autostart Jellyfin-RPC at login?", default=True):
+            install_service(os_kind, bin_path)
+
+    print("Installation complete!")
+
+
+if __name__ == "__main__":
+    main()

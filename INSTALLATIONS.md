@@ -32,6 +32,17 @@ python3 installer.py
 curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py | python3 - --yes
 ```
 
+**Update to the latest release (preserves `main.json` and restarts the existing service):**
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py -OutFile installer.py
+python installer.py --update
+```
+```bash
+# Linux / macOS
+curl -fsSL https://raw.githubusercontent.com/khw315/jellyfin-rpc/main/scripts/installer.py | python3 - --update
+```
+
 **Uninstall (all platforms):**
 ```bash
 python3 installer.py --uninstall          # keeps main.json

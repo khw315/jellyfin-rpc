@@ -252,6 +252,33 @@ def stop_service(os_kind: str, bin_path: Path | None = None) -> None:
         run(["systemctl", "--user", "stop", f"{SERVICE_NAME}.service"], check=False)
 
 
+def start_existing_service(os_kind: str, bin_path: Path) -> bool:
+    if os_kind == "windows":
+        winsw = bin_path.parent / "winsw.exe"
+        winsw_xml = bin_path.parent / "winsw.xml"
+        if winsw.is_file() and winsw_xml.is_file():
+            subprocess.run([str(winsw), "start"], check=True)
+            print(f"Restarted Windows Service '{WINDOWS_TASK_NAME}' ({SERVICE_NAME}).")
+            return True
+        return False
+    if os_kind == "darwin":
+        run(["xattr", "-d", "com.apple.quarantine", str(bin_path)], check=False)
+        plist = Path.home() / "Library" / "LaunchAgents" / f"{MACOS_LABEL}.plist"
+        if plist.is_file():
+            run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)])
+            print(f"Restarted macOS LaunchAgent '{MACOS_LABEL}'.")
+            return True
+        return False
+    if shutil.which("systemctl"):
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        unit = (Path(xdg) if xdg else Path.home() / ".config") / "systemd" / "user" / f"{SERVICE_NAME}.service"
+        if unit.is_file():
+            run(["systemctl", "--user", "start", f"{SERVICE_NAME}.service"])
+            print(f"Restarted systemd user service '{SERVICE_NAME}.service'.")
+            return True
+    return False
+
+
 def install_service(os_kind: str, bin_path: Path, config_dir: Path) -> None:
     if os_kind == "windows":
         # Clean up legacy Scheduled Task if present
@@ -372,6 +399,7 @@ def main() -> None:
     parser.add_argument("--no-install", action="store_true", help="Only generate config and skip binary download")
     parser.add_argument("--no-service", action="store_true", help="Skip background service registration")
     parser.add_argument("--yes", "-y", action="store_true", help="Non-interactive install (download example config if missing and enable service)")
+    parser.add_argument("--update", "-u", action="store_true", help="Update binary to latest (or --version) and restart existing service without modifying config")
     parser.add_argument("--version", default="latest", help="Release tag to download (default: latest)")
     parser.add_argument("--uninstall", action="store_true", help="Stop and remove service & binary")
     parser.add_argument("--purge", action="store_true", help="Also delete config directory when used with --uninstall")
@@ -383,6 +411,22 @@ def main() -> None:
 
     if args.uninstall:
         uninstall(os_kind, bin_path, config_dir, args.purge)
+        return
+
+    base = (
+        f"https://github.com/{REPO}/releases/latest/download"
+        if args.version == "latest"
+        else f"https://github.com/{REPO}/releases/download/{args.version}"
+    )
+
+    if args.update:
+        print("\nUpdating Jellyfin-RPC")
+        stop_service(os_kind, bin_path)
+        download_file(f"{base}/{asset}", bin_path, executable=(os_kind != "windows"))
+        if not args.no_service:
+            if not start_existing_service(os_kind, bin_path):
+                print("Binary updated (no registered background service found to restart).")
+        print("Update complete!")
         return
 
     if args.yes:
@@ -402,11 +446,6 @@ def main() -> None:
 
     print("\nDownloading Jellyfin-RPC")
     stop_service(os_kind, bin_path)
-    base = (
-        f"https://github.com/{REPO}/releases/latest/download"
-        if args.version == "latest"
-        else f"https://github.com/{REPO}/releases/download/{args.version}"
-    )
     download_file(f"{base}/{asset}", bin_path, executable=(os_kind != "windows"))
 
     if not args.no_service:

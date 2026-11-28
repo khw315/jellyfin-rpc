@@ -2,6 +2,8 @@
 
 Discord Rich Presence client for Jellyfin, rewritten in **Go 1.27.4** with 100% feature parity to the original Rust implementation.
 
+For step-by-step setup on Windows, Linux, macOS, and other platforms, see [INSTALLATIONS.md](./INSTALLATIONS.md).
+
 ## Build & Run
 
 ```bash

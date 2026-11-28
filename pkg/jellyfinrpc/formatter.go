@@ -185,9 +185,9 @@ func (f EpisodeFormatter) Format(s *Session) FormattedActivity {
 }
 
 // BookFormatter formats MediaTypeBook sessions.
-type BookFormatter struct{}
+type BookFormatter struct{ StatusDisplayType StatusType }
 
-func (BookFormatter) Format(s *Session) FormattedActivity {
+func (f BookFormatter) Format(s *Session) FormattedActivity {
 	state := ""
 	if s.PlayState.PositionTicks != nil {
 		state = fmt.Sprintf("Reading page %d", *s.PlayState.PositionTicks/10000)
@@ -196,14 +196,14 @@ func (BookFormatter) Format(s *Session) FormattedActivity {
 		Details:           s.NowPlayingItem.Name,
 		State:             state,
 		ActivityType:      nil, // matches Rust MediaType::Book => ()
-		StatusDisplayType: StatusTypeName,
+		StatusDisplayType: f.StatusDisplayType,
 	}
 }
 
 // AudioBookFormatter formats MediaTypeAudioBook sessions.
-type AudioBookFormatter struct{}
+type AudioBookFormatter struct{ StatusDisplayType StatusType }
 
-func (AudioBookFormatter) Format(s *Session) FormattedActivity {
+func (f AudioBookFormatter) Format(s *Session) FormattedActivity {
 	details := s.NowPlayingItem.Name
 	if s.NowPlayingItem.Album != "" {
 		details = s.NowPlayingItem.Album
@@ -222,30 +222,30 @@ func (AudioBookFormatter) Format(s *Session) FormattedActivity {
 		Details:           details,
 		State:             state,
 		ActivityType:      ptrActivityType(discordipc.ActivityTypeListening),
-		StatusDisplayType: StatusTypeName,
+		StatusDisplayType: f.StatusDisplayType,
 	}
 }
 
 // LiveTVFormatter formats MediaTypeLiveTv sessions.
-type LiveTVFormatter struct{}
+type LiveTVFormatter struct{ StatusDisplayType StatusType }
 
-func (LiveTVFormatter) Format(s *Session) FormattedActivity {
+func (f LiveTVFormatter) Format(s *Session) FormattedActivity {
 	return FormattedActivity{
 		Details:           s.NowPlayingItem.Name,
 		State:             "Live TV",
 		ActivityType:      ptrActivityType(discordipc.ActivityTypeWatching),
-		StatusDisplayType: StatusTypeName,
+		StatusDisplayType: f.StatusDisplayType,
 	}
 }
 
 // DefaultFormatter is the fallback formatter for any other media type.
-type DefaultFormatter struct{}
+type DefaultFormatter struct{ StatusDisplayType StatusType }
 
-func (DefaultFormatter) Format(s *Session) FormattedActivity {
+func (f DefaultFormatter) Format(s *Session) FormattedActivity {
 	return FormattedActivity{
 		Details:           s.NowPlayingItem.Name,
 		State:             strings.Join(s.NowPlayingItem.Genres, ", "),
 		ActivityType:      ptrActivityType(discordipc.ActivityTypeWatching),
-		StatusDisplayType: StatusTypeName,
+		StatusDisplayType: f.StatusDisplayType,
 	}
 }

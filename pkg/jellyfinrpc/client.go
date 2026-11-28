@@ -164,15 +164,15 @@ func (c *Client) SetActivityFromSessions(rawSessions []RawSession) (string, bool
 			c.lastSnapshot = nil
 			return "", false, nil
 		}
-		if c.pauseTimeout > 0 {
-			if c.pausedSince.IsZero() {
-				c.pausedSince = now
-			}
-			if now.Sub(c.pausedSince) >= c.pauseTimeout {
-				c.lastSnapshot = nil
-				return "", false, nil
-			}
+		if c.pausedSince.IsZero() {
+			c.pausedSince = now
 		}
+		if c.pauseTimeout > 0 && now.Sub(c.pausedSince) >= c.pauseTimeout {
+			c.lastSnapshot = nil
+			return "", false, nil
+		}
+		start := c.pausedSince.Unix()
+		timestamps = &discordipc.Timestamps{Start: &start}
 		assets.SmallImage = pausedImageURL
 		assets.SmallText = "Paused"
 	default:
@@ -206,13 +206,17 @@ func (c *Client) SetActivityFromSessions(rawSessions []RawSession) (string, bool
 	}
 	assets.LargeText = clampDiscordText(imageText)
 
+	startUnix := playTime.Start
+	if timestamps != nil && timestamps.Start != nil {
+		startUnix = *timestamps.Start
+	}
 	snap := activitySnapshot{
 		details:    details,
 		state:      state,
 		largeImage: assets.LargeImage,
 		largeText:  assets.LargeText,
 		playKind:   playTime.Kind,
-		startUnix:  playTime.Start,
+		startUnix:  startUnix,
 	}
 	summary := fmt.Sprintf("%s | %s", details, state)
 	if c.lastSnapshot != nil && c.lastSnapshot.equivalent(snap) {

@@ -310,6 +310,9 @@ func TestPauseTimeout(t *testing.T) {
 	if s, err := client.SetActivity(); err != nil || s == "" {
 		t.Fatalf("expected paused activity before timeout, got (%q, %v)", s, err)
 	}
+	if pres.lastActivity == nil || pres.lastActivity.Timestamps == nil || pres.lastActivity.Timestamps.Start == nil || *pres.lastActivity.Timestamps.Start != now.Unix() || pres.lastActivity.Timestamps.End != nil {
+		t.Fatalf("expected paused elapsed start timestamp=%d with nil end, got %+v", now.Unix(), pres.lastActivity.Timestamps)
+	}
 	now = now.Add(6 * time.Minute)
 	if s, err := client.SetActivity(); err != nil || s != "" {
 		t.Fatalf("expected empty activity after timeout, got (%q, %v)", s, err)

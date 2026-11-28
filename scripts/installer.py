@@ -26,7 +26,8 @@ REPO = "khw315/jellyfin-rpc"
 BRANCH = "main"
 SERVICE_NAME = "jellyfin-rpc"
 WINDOWS_SERVICE_DISPLAY = "Jellyfin-RPC"
-WINSW_URL = "https://github.com/winsw/winsw/releases/download/v2.14.0/WinSW-x64.exe"
+WINSW_RELEASES_API = "https://api.github.com/repos/winsw/winsw/releases?per_page=10"
+WINSW_FALLBACK_URL = "https://github.com/winsw/winsw/releases/download/v2.14.0/WinSW-x64.exe"
 MACOS_LABEL = "com.khw315.jellyfin-rpc"
 
 
@@ -132,7 +133,7 @@ class ServiceManager(ABC):
 
 
 class WindowsWinSWService(ServiceManager):
-    """Registers a native Windows Service using pinned WinSW v2.14.0."""
+    """Registers a native Windows Service using the latest valid WinSW release."""
 
     @property
     def _winsw(self) -> Path:
@@ -141,6 +142,25 @@ class WindowsWinSWService(ServiceManager):
     @property
     def _winsw_xml(self) -> Path:
         return self.info.bin_path.parent / "winsw.xml"
+
+    @staticmethod
+    def _resolve_winsw_url() -> str:
+        try:
+            req = urllib.request.Request(
+                WINSW_RELEASES_API,
+                headers={"User-Agent": "jellyfin-rpc-installer", "Accept": "application/vnd.github+json"},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                releases = json.loads(resp.read().decode("utf-8"))
+            for rel in releases:
+                if rel.get("prerelease") or rel.get("draft"):
+                    continue
+                for asset in rel.get("assets", []):
+                    if asset.get("name") == "WinSW-x64.exe" and asset.get("browser_download_url"):
+                        return str(asset["browser_download_url"])
+        except Exception:
+            pass
+        return WINSW_FALLBACK_URL
 
     def stop(self) -> None:
         if self._winsw.is_file():
@@ -168,7 +188,7 @@ class WindowsWinSWService(ServiceManager):
             subprocess.run([str(self._winsw), "stop"], check=False)
             subprocess.run([str(self._winsw), "uninstall"], check=False)
 
-        self.downloader.download(WINSW_URL, self._winsw)
+        self.downloader.download(self._resolve_winsw_url(), self._winsw)
         self._winsw_xml.write_text(f"""<service>
     <id>{SERVICE_NAME}</id>
     <name>{WINDOWS_SERVICE_DISPLAY}</name>

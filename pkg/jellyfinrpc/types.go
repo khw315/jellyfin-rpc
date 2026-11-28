@@ -174,6 +174,8 @@ func DisplayFormatFromEpisodeOptions(opts EpisodeDisplayOptions) DisplayFormat {
 // RawSession mirrors a single item returned by Jellyfin's GET /Sessions endpoint.
 type RawSession struct {
 	UserName       string          `json:"UserName"`
+	DeviceName     string          `json:"DeviceName"`
+	Client         string          `json:"Client"`
 	NowPlayingItem *NowPlayingItem `json:"NowPlayingItem"`
 	PlayState      *PlayState      `json:"PlayState"`
 }

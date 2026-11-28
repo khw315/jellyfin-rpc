@@ -160,22 +160,31 @@ func (h *LitterboxHost) Resolve(s *Session) (string, error) {
 	}
 
 	now := h.now()
-	for idx, entry := range entries {
+	active := make([]litterboxCacheEntry, 0, len(entries))
+	pruned := false
+	for _, entry := range entries {
+		ts, parseErr := strconv.ParseInt(entry.Timestamp, 10, 64)
+		if parseErr != nil || now.Sub(time.Unix(ts, 0).UTC()) >= 72*time.Hour {
+			slog.Debug("Pruning expired litterbox image from cache", "id", entry.ID, "url", entry.URL)
+			pruned = true
+			continue
+		}
+		active = append(active, entry)
+	}
+	entries = active
+
+	for _, entry := range entries {
 		if entry.ID != s.ItemID {
 			continue
 		}
 		slog.Debug("Found cached litterbox image url", "url", entry.URL)
-		ts, parseErr := strconv.ParseInt(entry.Timestamp, 10, 64)
-		if parseErr == nil && now.Sub(time.Unix(ts, 0).UTC()) < 72*time.Hour {
-			if _, err := url.ParseRequestURI(entry.URL); err != nil {
-				return "", err
-			}
-			return entry.URL, nil
+		if pruned {
+			_ = writeJSONCache(h.CachePath, entries)
 		}
-		slog.Debug("Litterbox image expired, removing from cache", "url", entry.URL)
-		entries[idx] = entries[len(entries)-1]
-		entries = entries[:len(entries)-1]
-		break
+		if _, err := url.ParseRequestURI(entry.URL); err != nil {
+			return "", err
+		}
+		return entry.URL, nil
 	}
 
 	slog.Debug("Uploading new image to litterbox")
@@ -253,6 +262,106 @@ func (h *LitterboxHost) upload(s *Session, now time.Time) (string, error) {
 	resURL := strings.TrimSpace(string(resBytes))
 	if _, err := url.ParseRequestURI(resURL); err != nil {
 		return "", fmt.Errorf("invalid litterbox response %q: %w", resURL, err)
+	}
+	return resURL, nil
+}
+
+// CatboxHost uploads Jellyfin artwork permanently to catbox.moe with local JSON cache.
+type CatboxHost struct {
+	Source     SessionSource
+	UserHash   string
+	CachePath  string
+	Processor  *imgproc.Processor // nil disables image processing
+	Endpoint   string             // defaults to https://catbox.moe/user/api.php
+	HTTPClient *http.Client
+}
+
+func (h *CatboxHost) Resolve(s *Session) (string, error) {
+	entries, err := readJSONCache[imgurCacheEntry](h.CachePath)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.ID == s.ItemID {
+			if _, err := url.ParseRequestURI(entry.URL); err != nil {
+				return "", err
+			}
+			return entry.URL, nil
+		}
+	}
+
+	uploaded, err := h.upload(s)
+	if err != nil {
+		return "", err
+	}
+	entries = append(entries, imgurCacheEntry{ID: s.ItemID, URL: uploaded})
+	if err := writeJSONCache(h.CachePath, entries); err != nil {
+		return "", err
+	}
+	return uploaded, nil
+}
+
+func (h *CatboxHost) upload(s *Session) (string, error) {
+	imgURL, err := h.Source.PrimaryImageURL(candidateImageIDs(s))
+	if err != nil {
+		return "", err
+	}
+	raw, err := h.Source.DownloadImage(imgURL)
+	if err != nil {
+		return "", err
+	}
+	if h.Processor != nil {
+		raw, err = h.Processor.Process(raw)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	_ = mw.WriteField("reqtype", "fileupload")
+	if h.UserHash != "" {
+		_ = mw.WriteField("userhash", h.UserHash)
+	}
+	part, err := mw.CreateFormFile("fileToUpload", s.ItemID+".png")
+	if err != nil {
+		return "", err
+	}
+	if _, err := part.Write(raw); err != nil {
+		return "", err
+	}
+	if err := mw.Close(); err != nil {
+		return "", err
+	}
+
+	endpoint := h.Endpoint
+	if endpoint == "" {
+		endpoint = "https://catbox.moe/user/api.php"
+	}
+	httpClient := h.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+
+	req, err := http.NewRequest(http.MethodPost, endpoint, &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	resBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	resURL := strings.TrimSpace(string(resBytes))
+	if _, err := url.ParseRequestURI(resURL); err != nil {
+		return "", fmt.Errorf("invalid catbox response %q: %w", resURL, err)
 	}
 	return resURL, nil
 }

@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [2.1.0] - 2026-11-28
+
+### Added
+
+- Automatic config hot-reload when `main.json` changes, preserving the active Discord IPC connection unless `application_id` changes.
+- Permanent Catbox.moe image hosting (`images.catbox_images` and optional `catbox.userhash`) with built-in square image processing.
+- Pause timeout (`discord.pause_timeout`, in seconds) to automatically clear Discord Rich Presence when playback remains paused too long.
+- Device and client filtering (`jellyfin.whitelist_devices` and `jellyfin.blacklist.devices`, case-insensitive on `DeviceName` and `Client`).
+- Diagnostic CLI flag (`--check`) to verify `main.json`, Jellyfin API reachability, and Discord IPC connectivity in one step.
+- Global `discord.status_display_type` fallback covering Books, Audiobooks, Live TV, and any media type without an explicit override.
+- Catbox.moe and `status_display_type` prompts in `scripts/installer.py`.
+
+### Changed
+
+- `example.json` and `scripts/installer.py` now default `status_display_type` to `"details"` for `music`, `movies`, and `episodes`.
+- Litterbox cache (`urls.json`) now automatically prunes all expired entries (>= 72h) on every read.
+
+### Fixed
+
+- Windows installer now registers a proper background Windows Service via WinSW v2.14.0 instead of a Scheduled Task that opened a visible console window.
+
+## [2.0.0] - 2026-11-28
+
+### Added
+
+- Complete Go 1.27.4 rewrite of the archived upstream project [JustRadical/jellyfin-rpc](https://github.com/JustRadical/jellyfin-rpc) with full `main.json` and `urls.json` compatibility.
+- Pure-Go Discord IPC client supporting Windows Named Pipes and Unix/Flatpak/Snap sockets, Watching/Listening activity types, `status_display_type`, timestamps, paused state, and dynamic/custom buttons.
+- Built-in square artwork processor (blurred background or transparent rounded corners) supporting JPEG, PNG, GIF, and WebP.
+- Single multiplatform installer (`scripts/installer.py`) and cross-platform installation guide (`INSTALLATIONS.md`) using prebuilt GitHub Release binaries.
+- Graceful shutdown on `SIGINT`/`SIGTERM` that clears Discord Rich Presence before exit.
+- Automated `CGO_ENABLED=0` release builds for Windows (`x86_64`), Linux (`x86_64`, `arm64`, `arm32`), and macOS (`arm64`, `x86_64`).
+
+### Removed
+
+- Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
+
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/khw315/jellyfin-rpc/compare/1.3.5...v2.0.0

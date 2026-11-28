@@ -28,18 +28,22 @@ type PresenceSender interface {
 
 // Client coordinates Jellyfin session polling and Discord Rich Presence updates.
 type Client struct {
-	presence       PresenceSender
-	source         SessionSource
-	usernames      []string
-	buttons        []Button
-	hasButtons     bool
-	formatters     map[MediaType]MediaFormatter
-	fallbackFmt    MediaFormatter
-	blacklist      *Blacklist
-	showPaused     bool
-	imageHost      ImageHost // nil when images are disabled
-	largeImageText string
-	now            func() time.Time
+	presence         PresenceSender
+	source           SessionSource
+	usernames        []string
+	blacklistDevices []string
+	whitelistDevices []string
+	buttons          []Button
+	hasButtons       bool
+	formatters       map[MediaType]MediaFormatter
+	fallbackFmt      MediaFormatter
+	blacklist        *Blacklist
+	showPaused       bool
+	pauseTimeout     time.Duration
+	pausedSince      time.Time
+	imageHost        ImageHost // nil when images are disabled
+	largeImageText   string
+	now              func() time.Time
 }
 
 // NewClientBuilder returns a ClientBuilder initialized with default options.
@@ -77,8 +81,11 @@ func (c *Client) Close() error { return c.presence.Close() }
 // ClearActivity clears any active Discord Rich Presence.
 func (c *Client) ClearActivity() error { return c.presence.ClearActivity() }
 
+// Presence returns the underlying PresenceSender (useful for preserving IPC across config reloads).
+func (c *Client) Presence() PresenceSender { return c.presence }
+
 // SetActivity polls Jellyfin and updates Discord Rich Presence.
-// Returns an empty string when nothing should be displayed (idle or paused with show_paused=false).
+// Returns an empty string when nothing should be displayed (idle or paused with show_paused=false / timeout exceeded).
 func (c *Client) SetActivity() (string, error) {
 	session, err := c.fetchActiveSession()
 	if err != nil {
@@ -88,6 +95,7 @@ func (c *Client) SetActivity() (string, error) {
 	c.blacklist.EnsureLoaded(c.source)
 
 	if session == nil {
+		c.pausedSince = time.Time{}
 		return "", nil
 	}
 	if session.NowPlayingItem.MediaType == MediaTypeNone {
@@ -100,18 +108,30 @@ func (c *Client) SetActivity() (string, error) {
 	imgURL := c.resolveImageURL(session)
 	assets := &discordipc.Assets{LargeImage: imgURL}
 
+	now := c.now()
 	var timestamps *discordipc.Timestamps
-	playTime := session.GetTime(c.now())
+	playTime := session.GetTime(now)
 	switch playTime.Kind {
 	case PlayTimePlaying:
+		c.pausedSince = time.Time{}
 		start, end := playTime.Start, playTime.End
 		timestamps = &discordipc.Timestamps{Start: &start, End: &end}
 	case PlayTimePaused:
 		if !c.showPaused {
 			return "", nil
 		}
+		if c.pauseTimeout > 0 {
+			if c.pausedSince.IsZero() {
+				c.pausedSince = now
+			}
+			if now.Sub(c.pausedSince) >= c.pauseTimeout {
+				return "", nil
+			}
+		}
 		assets.SmallImage = pausedImageURL
 		assets.SmallText = "Paused"
+	default:
+		c.pausedSince = time.Time{}
 	}
 
 	formatter, ok := c.formatters[session.NowPlayingItem.MediaType]
@@ -160,12 +180,30 @@ func (c *Client) fetchActiveSession() (*Session, error) {
 	for _, username := range c.usernames {
 		for i := range rawSessions {
 			rs := &rawSessions[i]
-			if rs.UserName == username && rs.IsValid() {
+			if rs.UserName == username && rs.IsValid() && c.isDeviceAllowed(rs) {
 				return rs.Build(), nil
 			}
 		}
 	}
 	return nil, nil
+}
+
+func (c *Client) isDeviceAllowed(rs *RawSession) bool {
+	matchesAny := func(list []string) bool {
+		for _, entry := range list {
+			if strings.EqualFold(rs.DeviceName, entry) || strings.EqualFold(rs.Client, entry) {
+				return true
+			}
+		}
+		return false
+	}
+	if len(c.whitelistDevices) > 0 && !matchesAny(c.whitelistDevices) {
+		return false
+	}
+	if len(c.blacklistDevices) > 0 && matchesAny(c.blacklistDevices) {
+		return false
+	}
+	return true
 }
 
 func (c *Client) resolveImageURL(s *Session) string {
@@ -225,24 +263,34 @@ type ClientBuilder struct {
 	apiKey              string
 	selfSigned          bool
 	usernames           []string
+	blacklistDevices    []string
+	whitelistDevices    []string
 	buttons             []Button
 	hasButtons          bool
+	defaultStatusType   StatusType
 	musicSeparator      string
 	musicDisplay        DisplayFormat
 	musicStatusType     StatusType
+	hasMusicStatus      bool
 	moviesSeparator     string
 	moviesDisplay       DisplayFormat
 	moviesStatusType    StatusType
+	hasMoviesStatus     bool
 	episodesSep         string
 	episodesDisplay     DisplayFormat
 	episodesStatusType  StatusType
+	hasEpisodesStatus   bool
 	blacklistMediaTypes []MediaType
 	blacklistLibraries  []string
 	showPaused          bool
+	pauseTimeout        time.Duration
 	showImages          bool
 	useImgur            bool
 	imgurClientID       string
 	imgurCachePath      string
+	useCatbox           bool
+	catboxUserHash      string
+	catboxCachePath     string
 	useLitterbox        bool
 	litterboxCachePath  string
 	largeImageText      string
@@ -264,23 +312,30 @@ func (b *ClientBuilder) APIKey(v string) *ClientBuilder                   { b.ap
 func (b *ClientBuilder) SelfSigned(v bool) *ClientBuilder                 { b.selfSigned = v; return b }
 func (b *ClientBuilder) Usernames(v []string) *ClientBuilder              { b.usernames = v; return b }
 func (b *ClientBuilder) Username(v string) *ClientBuilder                 { b.usernames = []string{v}; return b }
+func (b *ClientBuilder) BlacklistDevices(v []string) *ClientBuilder       { b.blacklistDevices = v; return b }
+func (b *ClientBuilder) WhitelistDevices(v []string) *ClientBuilder       { b.whitelistDevices = v; return b }
 func (b *ClientBuilder) Buttons(v []Button) *ClientBuilder                { b.buttons = v; b.hasButtons = true; return b }
+func (b *ClientBuilder) DefaultStatusType(v StatusType) *ClientBuilder    { b.defaultStatusType = v; return b }
 func (b *ClientBuilder) MusicSeparator(v string) *ClientBuilder           { b.musicSeparator = v; return b }
 func (b *ClientBuilder) MusicDisplay(v DisplayFormat) *ClientBuilder      { b.musicDisplay = v; return b }
-func (b *ClientBuilder) MusicStatusType(v StatusType) *ClientBuilder      { b.musicStatusType = v; return b }
+func (b *ClientBuilder) MusicStatusType(v StatusType) *ClientBuilder      { b.musicStatusType = v; b.hasMusicStatus = true; return b }
 func (b *ClientBuilder) MoviesSeparator(v string) *ClientBuilder          { b.moviesSeparator = v; return b }
 func (b *ClientBuilder) MoviesDisplay(v DisplayFormat) *ClientBuilder     { b.moviesDisplay = v; return b }
-func (b *ClientBuilder) MoviesStatusType(v StatusType) *ClientBuilder     { b.moviesStatusType = v; return b }
+func (b *ClientBuilder) MoviesStatusType(v StatusType) *ClientBuilder     { b.moviesStatusType = v; b.hasMoviesStatus = true; return b }
 func (b *ClientBuilder) EpisodesSeparator(v string) *ClientBuilder        { b.episodesSep = v; return b }
 func (b *ClientBuilder) EpisodesDisplay(v DisplayFormat) *ClientBuilder   { b.episodesDisplay = v; return b }
-func (b *ClientBuilder) EpisodesStatusType(v StatusType) *ClientBuilder   { b.episodesStatusType = v; return b }
+func (b *ClientBuilder) EpisodesStatusType(v StatusType) *ClientBuilder   { b.episodesStatusType = v; b.hasEpisodesStatus = true; return b }
 func (b *ClientBuilder) BlacklistMediaTypes(v []MediaType) *ClientBuilder { b.blacklistMediaTypes = v; return b }
 func (b *ClientBuilder) BlacklistLibraries(v []string) *ClientBuilder     { b.blacklistLibraries = v; return b }
 func (b *ClientBuilder) ShowPaused(v bool) *ClientBuilder                 { b.showPaused = v; return b }
+func (b *ClientBuilder) PauseTimeout(v time.Duration) *ClientBuilder      { b.pauseTimeout = v; return b }
 func (b *ClientBuilder) ShowImages(v bool) *ClientBuilder                 { b.showImages = v; return b }
 func (b *ClientBuilder) UseImgur(v bool) *ClientBuilder                   { b.useImgur = v; return b }
 func (b *ClientBuilder) ImgurClientID(v string) *ClientBuilder            { b.imgurClientID = v; return b }
 func (b *ClientBuilder) ImgurURLsPath(v string) *ClientBuilder            { b.imgurCachePath = v; return b }
+func (b *ClientBuilder) UseCatbox(v bool) *ClientBuilder                  { b.useCatbox = v; return b }
+func (b *ClientBuilder) CatboxUserHash(v string) *ClientBuilder           { b.catboxUserHash = v; return b }
+func (b *ClientBuilder) CatboxURLsPath(v string) *ClientBuilder           { b.catboxCachePath = v; return b }
 func (b *ClientBuilder) UseLitterbox(v bool) *ClientBuilder               { b.useLitterbox = v; return b }
 func (b *ClientBuilder) LitterboxURLsPath(v string) *ClientBuilder        { b.litterboxCachePath = v; return b }
 func (b *ClientBuilder) ProcessImages(v bool) *ClientBuilder              { b.processImages = v; return b }
@@ -335,6 +390,13 @@ func (b *ClientBuilder) Build() (*Client, error) {
 				CachePath: b.imgurCachePath,
 				Processor: proc,
 			}
+		case b.useCatbox:
+			host = &CatboxHost{
+				Source:    source,
+				UserHash:  b.catboxUserHash,
+				CachePath: b.catboxCachePath,
+				Processor: proc,
+			}
 		case b.useLitterbox:
 			host = &LitterboxHost{
 				Source:    source,
@@ -346,33 +408,49 @@ func (b *ClientBuilder) Build() (*Client, error) {
 		}
 	}
 
+	musicStatus := b.defaultStatusType
+	if b.hasMusicStatus {
+		musicStatus = b.musicStatusType
+	}
+	moviesStatus := b.defaultStatusType
+	if b.hasMoviesStatus {
+		moviesStatus = b.moviesStatusType
+	}
+	episodesStatus := b.defaultStatusType
+	if b.hasEpisodesStatus {
+		episodesStatus = b.episodesStatusType
+	}
+
 	formatters := map[MediaType]MediaFormatter{
 		MediaTypeMusic: MusicFormatter{Opts: DisplayOptions{
-			Separator: b.musicSeparator, Display: b.musicDisplay, StatusDisplayType: b.musicStatusType,
+			Separator: b.musicSeparator, Display: b.musicDisplay, StatusDisplayType: musicStatus,
 		}},
 		MediaTypeMovie: MovieFormatter{Opts: DisplayOptions{
-			Separator: b.moviesSeparator, Display: b.moviesDisplay, StatusDisplayType: b.moviesStatusType,
+			Separator: b.moviesSeparator, Display: b.moviesDisplay, StatusDisplayType: moviesStatus,
 		}},
 		MediaTypeEpisode: EpisodeFormatter{Opts: DisplayOptions{
-			Separator: b.episodesSep, Display: b.episodesDisplay, StatusDisplayType: b.episodesStatusType,
+			Separator: b.episodesSep, Display: b.episodesDisplay, StatusDisplayType: episodesStatus,
 		}},
-		MediaTypeBook:      BookFormatter{},
-		MediaTypeAudioBook: AudioBookFormatter{},
-		MediaTypeLiveTv:    LiveTVFormatter{},
+		MediaTypeBook:      BookFormatter{StatusDisplayType: b.defaultStatusType},
+		MediaTypeAudioBook: AudioBookFormatter{StatusDisplayType: b.defaultStatusType},
+		MediaTypeLiveTv:    LiveTVFormatter{StatusDisplayType: b.defaultStatusType},
 	}
 
 	return &Client{
-		presence:       presence,
-		source:         source,
-		usernames:      b.usernames,
-		buttons:        b.buttons,
-		hasButtons:     b.hasButtons,
-		formatters:     formatters,
-		fallbackFmt:    DefaultFormatter{},
-		blacklist:      NewBlacklist(b.blacklistMediaTypes, b.blacklistLibraries),
-		showPaused:     b.showPaused,
-		imageHost:      host,
-		largeImageText: b.largeImageText,
-		now:            time.Now,
+		presence:         presence,
+		source:           source,
+		usernames:        b.usernames,
+		blacklistDevices: b.blacklistDevices,
+		whitelistDevices: b.whitelistDevices,
+		buttons:          b.buttons,
+		hasButtons:       b.hasButtons,
+		formatters:       formatters,
+		fallbackFmt:      DefaultFormatter{StatusDisplayType: b.defaultStatusType},
+		blacklist:        NewBlacklist(b.blacklistMediaTypes, b.blacklistLibraries),
+		showPaused:       b.showPaused,
+		pauseTimeout:     b.pauseTimeout,
+		imageHost:        host,
+		largeImageText:   b.largeImageText,
+		now:              time.Now,
 	}, nil
 }

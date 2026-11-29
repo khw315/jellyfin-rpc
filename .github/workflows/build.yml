@@ -8,60 +8,52 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.27.4'
-      - run: go vet ./...
-      - run: go test -v -race ./...
-
   build:
-    needs: test
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - name: linux
-            goos: linux
-            goarch: amd64
-            binary: jellyfin-rpc-x86_64-linux
-          - name: linux-arm32
-            goos: linux
-            goarch: arm
-            goarm: '7'
-            binary: jellyfin-rpc-arm32-linux
-          - name: linux-arm64
-            goos: linux
-            goarch: arm64
-            binary: jellyfin-rpc-arm64-linux
-          - name: windows
-            goos: windows
-            goarch: amd64
-            binary: jellyfin-rpc.exe
-          - name: macos-x86_64
-            goos: darwin
-            goarch: amd64
-            binary: jellyfin-rpc-x86_64-darwin
-          - name: macos-arm64
-            goos: darwin
-            goarch: arm64
-            binary: jellyfin-rpc-arm64-darwin
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
-      - name: Build ${{ matrix.binary }}
-        env:
-          CGO_ENABLED: '0'
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-        run: go build -trimpath -ldflags="-s -w" -o dist/${{ matrix.binary }} ./cmd/jellyfin-rpc
+
+      - name: Vet & Test
+        run: |
+          go vet ./...
+          go test -v -race ./...
+
+      - name: Install UPX
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq upx-ucl
+
+      - name: Build & Compress All Targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          LDFLAGS="-s -w"
+          pids=()
+
+          build_target() {
+            local goos="$1" goarch="$2" goarm="$3" out="dist/$4"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" \
+              go build -buildvcs=false -trimpath -ldflags="$LDFLAGS" -o "$out" ./cmd/jellyfin-rpc
+            if [ "$goos" != "darwin" ]; then
+              upx --lzma -q "$out"
+            fi
+          }
+
+          build_target linux   amd64 ""  jellyfin-rpc-x86_64-linux  & pids+=($!)
+          build_target linux   arm   "7" jellyfin-rpc-arm32-linux   & pids+=($!)
+          build_target linux   arm64 ""  jellyfin-rpc-arm64-linux   & pids+=($!)
+          build_target windows amd64 ""  jellyfin-rpc.exe           & pids+=($!)
+          build_target darwin  amd64 ""  jellyfin-rpc-x86_64-darwin & pids+=($!)
+          build_target darwin  arm64 ""  jellyfin-rpc-arm64-darwin  & pids+=($!)
+
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          ls -lh dist/
+
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.name }}
-          path: dist/${{ matrix.binary }}
+          name: jellyfin-rpc-binaries
+          path: dist/*

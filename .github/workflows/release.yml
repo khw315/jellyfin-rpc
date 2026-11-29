@@ -10,46 +10,52 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-            binary: jellyfin-rpc-x86_64-linux
-          - goos: linux
-            goarch: arm
-            goarm: '7'
-            binary: jellyfin-rpc-arm32-linux
-          - goos: linux
-            goarch: arm64
-            binary: jellyfin-rpc-arm64-linux
-          - goos: windows
-            goarch: amd64
-            binary: jellyfin-rpc.exe
-          - goos: darwin
-            goarch: amd64
-            binary: jellyfin-rpc-x86_64-darwin
-          - goos: darwin
-            goarch: arm64
-            binary: jellyfin-rpc-arm64-darwin
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: '1.27.4'
+
       - name: Test
         run: go test -race ./...
-      - name: Build ${{ matrix.binary }}
-        env:
-          CGO_ENABLED: '0'
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          GOARM: ${{ matrix.goarm }}
-        run: go build -trimpath -ldflags="-s -w -X github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc.Version=${GITHUB_REF_NAME#v}" -o dist/${{ matrix.binary }} ./cmd/jellyfin-rpc
-      - name: Upload Release Asset
+
+      - name: Install UPX
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq upx-ucl
+
+      - name: Build & Compress All Targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          VERSION="${GITHUB_REF_NAME#v}"
+          LDFLAGS="-s -w -X github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc.Version=${VERSION}"
+          pids=()
+
+          build_target() {
+            local goos="$1" goarch="$2" goarm="$3" out="dist/$4"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" \
+              go build -buildvcs=false -trimpath -ldflags="$LDFLAGS" -o "$out" ./cmd/jellyfin-rpc
+            if [ "$goos" != "darwin" ]; then
+              upx --lzma -q "$out"
+            fi
+          }
+
+          build_target linux   amd64 ""  jellyfin-rpc-x86_64-linux  & pids+=($!)
+          build_target linux   arm   "7" jellyfin-rpc-arm32-linux   & pids+=($!)
+          build_target linux   arm64 ""  jellyfin-rpc-arm64-linux   & pids+=($!)
+          build_target windows amd64 ""  jellyfin-rpc.exe           & pids+=($!)
+          build_target darwin  amd64 ""  jellyfin-rpc-x86_64-darwin & pids+=($!)
+          build_target darwin  arm64 ""  jellyfin-rpc-arm64-darwin  & pids+=($!)
+
+          for pid in "${pids[@]}"; do wait "$pid"; done
+          ls -lh dist/
+
+      - name: Upload Release Assets
         uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: dist/${{ matrix.binary }}
+          files: dist/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

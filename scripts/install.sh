@@ -34,7 +34,7 @@ URL="https://github.com/khw315/jellyfin-rpc/releases/latest/download/$ASSET"
 
 mkdir -p "$BIN_DIR"
 printf 'Downloading %s -> %s\n' "$URL" "$BIN_PATH"
-curl -fsSL "$URL" -o "$BIN_PATH"
+curl --proto '=https' --tlsv1.2 -fsSL "$URL" -o "$BIN_PATH"
 chmod +x "$BIN_PATH"
 
 if [ "$OS" = "Darwin" ]; then

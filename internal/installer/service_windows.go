@@ -24,11 +24,19 @@ func newPlatformServiceManager(info PlatformInfo, dl Downloader, out io.Writer) 
 func (s *WindowsWinSWService) winswPath() string    { return filepath.Join(filepath.Dir(s.info.BinPath), "winsw.exe") }
 func (s *WindowsWinSWService) winswXMLPath() string { return filepath.Join(filepath.Dir(s.info.BinPath), "winsw.xml") }
 
+func powershellBin() string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return filepath.Join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+}
+
 func (s *WindowsWinSWService) Stop() error {
 	if _, err := os.Stat(s.winswPath()); err == nil {
 		_ = exec.Command(s.winswPath(), "stop").Run()
 	}
-	_ = exec.Command("powershell", "-NoProfile", "-Command",
+	_ = exec.Command(powershellBin(), "-NoProfile", "-Command",
 		fmt.Sprintf("Stop-ScheduledTask -TaskName '%s' -ErrorAction SilentlyContinue", WindowsDisplay)).Run()
 	return nil
 }
@@ -50,7 +58,7 @@ func (s *WindowsWinSWService) StartExisting() (bool, error) {
 }
 
 func (s *WindowsWinSWService) Install() error {
-	_ = exec.Command("powershell", "-NoProfile", "-Command",
+	_ = exec.Command(powershellBin(), "-NoProfile", "-Command",
 		fmt.Sprintf("Unregister-ScheduledTask -TaskName '%s' -Confirm:$false -ErrorAction SilentlyContinue", WindowsDisplay)).Run()
 
 	if _, err := os.Stat(s.winswPath()); err == nil {
@@ -99,7 +107,7 @@ func (s *WindowsWinSWService) Uninstall() error {
 		_ = os.Remove(s.winswPath())
 	}
 	_ = os.Remove(s.winswXMLPath())
-	_ = exec.Command("powershell", "-NoProfile", "-Command",
+	_ = exec.Command(powershellBin(), "-NoProfile", "-Command",
 		fmt.Sprintf("Unregister-ScheduledTask -TaskName '%s' -Confirm:$false -ErrorAction SilentlyContinue", WindowsDisplay)).Run()
 	return nil
 }

@@ -53,7 +53,7 @@ func (d *HTTPDownloader) Download(url, dest string, executable bool) error {
 	}
 
 	tmp := dest + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func (d *HTTPDownloader) Download(url, dest string, executable bool) error {
 		return err
 	}
 	if executable {
-		_ = os.Chmod(tmp, 0o755)
+		_ = os.Chmod(tmp, 0o700)
 	}
 
 	// On Windows, a currently running binary cannot be overwritten directly,

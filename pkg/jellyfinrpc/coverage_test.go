@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/khw315/jellyfin-rpc/internal/discordipc"
@@ -393,5 +394,61 @@ func TestWebSocketWatcherProbeAndSchemes(t *testing.T) {
 	srv.Close()
 	if err := watcher.Probe(context.Background()); err == nil {
 		t.Fatal("expected Probe to fail on closed server")
+	}
+
+	// Cover WebSocketWatcher.Run reconnect/backoff cancellation path
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	watcher.Run(ctx, nil, nil)
+}
+
+func TestClientImageFallbackAndEquivalentDiffs(t *testing.T) {
+	pres := &mockPresence{}
+	src := &mockSource{} // no imgURL -> PrimaryImageURL returns ErrNoImage
+	c, err := NewClientBuilder().
+		URL("http://localhost:8096").
+		APIKey("k").
+		Username("alice").
+		ShowImages(true).
+		WithPresence(pres).
+		WithSource(src).
+		WithImageHost(&DirectImageHost{Source: src}).
+		Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+
+	pos := int64(10_000_000)
+	run := int64(60_000_000)
+	sessions := []RawSession{{
+		UserName: "alice",
+		NowPlayingItem: &NowPlayingItem{
+			ID:           "m1",
+			Name:         "Inception",
+			MediaType:    MediaTypeMovie,
+			RunTimeTicks: &run,
+		},
+		PlayState: &PlayState{PositionTicks: &pos},
+	}}
+	if _, _, err := c.SetActivityFromSessions(sessions); err != nil {
+		t.Fatalf("SetActivityFromSessions: %v", err)
+	}
+
+	// Cover equivalent() comparison branches
+	a := discordipc.Activity{Details: "A", State: "S"}
+	b := discordipc.Activity{Details: "A", State: "S", Buttons: []discordipc.Button{{Label: "L", URL: "https://e.com"}}}
+	if equivalent(a, b) {
+		t.Fatal("expected different buttons to be non-equivalent")
+	}
+	t1, t2 := int64(100), int64(200)
+	c1 := discordipc.Activity{Details: "A", Timestamps: &discordipc.Timestamps{Start: &t1}}
+	c2 := discordipc.Activity{Details: "A", Timestamps: &discordipc.Timestamps{Start: &t2}}
+	if equivalent(c1, c2) {
+		t.Fatal("expected different timestamps to be non-equivalent")
+	}
+	d1 := discordipc.Activity{Details: "A", Assets: &discordipc.Assets{LargeImage: "x"}}
+	d2 := discordipc.Activity{Details: "A", Assets: &discordipc.Assets{LargeImage: "y"}}
+	if equivalent(d1, d2) {
+		t.Fatal("expected different assets to be non-equivalent")
 	}
 }

@@ -28,14 +28,25 @@ Project-specific instructions for agents working on `github.com/khw315/jellyfin-
   - **macOS**: `launchd` LaunchAgent (`~/Library/LaunchAgents/com.khw315.jellyfin-rpc.plist`) with Gatekeeper quarantine removal.
 
 ## CI/CD & Release Conventions
-- Workflows use Node 24 compatible action majors (`actions/checkout@v7`, `actions/setup-go@v7`, `actions/upload-artifact@v7`, `softprops/action-gh-release@v3`) and `permissions: contents: write` on `release.yml`.
-- Releases publish 6 static binaries (`jellyfin-rpc.exe`, `x86_64-linux`, `arm64-linux`, `arm32-linux`, `x86_64-darwin`, `arm64-darwin`) triggered by `release: [published]`.
+- Workflows run on a single `ubuntu-latest` runner with parallel `CGO_ENABLED=0` cross-builds and Node 24 compatible action majors (`actions/checkout@v7`, `actions/setup-go@v7`, `actions/upload-artifact@v7`, `actions/cache@v6`). Pin third-party actions (e.g., `softprops/action-gh-release`, `SonarSource/*`) to full commit SHAs (`githubactions:S7637`) and declare `permissions: contents: write` on `release.yml`.
+- Compress Linux and Windows release binaries with `upx --best --lzma`; **never** run UPX on macOS (`darwin`) binaries (`CantPackException` / Gatekeeper issues).
+- Releases publish 6 static binaries (`jellyfin-rpc.exe`, `x86_64-linux`, `arm64-linux`, `arm32-linux`, `x86_64-darwin`, `arm64-darwin`) triggered by `release: [published]`. When cutting a release, bump `Version` in `pkg/jellyfinrpc/types.go`, update `CHANGELOG.md`, push the annotated `vX.Y.Z` tag, and publish the GitHub Release.
+- Always pass `-R khw315/jellyfin-rpc` to `gh` commands so `gh` does not default to the archived upstream repository (`justradical/jellyfin-rpc`).
 - Group changes into atomic conventional commits.
+
+## Security & SonarCloud Invariants
+- Maintain SonarCloud Quality Gate `OK` (Grade A across Reliability, Security, Maintainability, and Security Hotspots; `0` open issues; `<3%` duplication; `>=80%` overall and New Code coverage).
+- **No `PATH`-dependent `exec.Command` (`go:S4036`)**: resolve fixed absolute system binary paths (e.g., `/bin/launchctl`, `/usr/bin/xattr`, `/usr/bin/systemctl`, `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`).
+- **Restrictive file permissions (`go:S2612`)**: use `0o600` for downloaded/config/temp files, `0o700` for executables, and `0o750` for service directories.
+- **TLS enforcement (`shell:S6506`)**: always pass `--proto '=https' --tlsv1.2` to `curl` in shell scripts.
+- **SonarCloud Go config (`.github/workflows/sonarqube.yml`)**: always pair `-Dsonar.sources=.` with `-Dsonar.tests=.`, `-Dsonar.exclusions=**/*_test.go`, `-Dsonar.test.inclusions=**/*_test.go`, `-Dsonar.go.coverage.reportPaths=coverage.out`, and non-Linux coverage exclusions (`scripts/**,**/*_windows.go,**/*_darwin.go,**/updates_disabled.go`).
 
 ## Verification Commands
 ```powershell
 go vet ./...
 go test -v ./...
+go test "-coverprofile=coverage.out" ./...; go tool cover "-func=coverage.out" | Select-Object -Last 1
 python -m py_compile scripts/installer.py
 $env:CGO_ENABLED="0"; go build -trimpath -ldflags="-s -w" -o bin/jellyfin-rpc.exe ./cmd/jellyfin-rpc
 ```
+*(In PowerShell, always quote `"-coverprofile=coverage.out"` and `"-func=coverage.out"` so `.out` is not split as a separate argument.)*

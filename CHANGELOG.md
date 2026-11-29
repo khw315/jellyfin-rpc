@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-11-29
+
+### Changed
+
+- Consolidated GitHub Actions build and release workflows onto a single `ubuntu-latest` runner with parallel cross-compilation and UPX (`--best --lzma`) binary compression for Linux and Windows release artifacts.
+- Deduplicated multipart image upload and cache helpers across `ImgurHost`, `CatboxHost`, and `LitterboxHost` in `pkg/jellyfinrpc/imagehost.go`.
+- Configured SonarCloud Go test classification and coverage reporting (`>80%` overall and new code coverage, Grade A across all ratings).
+
+### Security
+
+- Tightened downloaded file permissions in `internal/installer/downloader.go` to `0o600`/`0o700` (`go:S2612`).
+- Replaced `PATH`-dependent `exec.Command` invocations with fixed absolute system binary paths in Linux, macOS, and Windows service managers (`go:S4036`).
+- Enforced HTTPS/TLS 1.2 (`--proto '=https' --tlsv1.2`) in `scripts/install.sh` (`shell:S6506`).
+- Pinned third-party GitHub Actions to full commit SHAs in `.github/workflows/release.yml` and `.github/workflows/sonarqube.yml` (`githubactions:S7637`).
+
 ## [2.4.0] - 2026-11-28
 
 ### Added
@@ -78,7 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
 
-[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.0...HEAD
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.0...v2.3.1
 [2.3.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.2.0...v2.3.0

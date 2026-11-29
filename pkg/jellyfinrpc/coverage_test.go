@@ -184,6 +184,31 @@ func TestImgurHostResolveAndUpload(t *testing.T) {
 	if _, err := badHost.Resolve(sess); err == nil {
 		t.Fatal("expected error for invalid imgur link")
 	}
+
+	// CatboxHost & LitterboxHost error / cache paths
+	cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("not-a-valid-url"))
+	}))
+	defer cbSrv.Close()
+	cbHost := &CatboxHost{
+		Source:     src,
+		UserHash:   "u123",
+		CachePath:  filepath.Join(t.TempDir(), "cb.json"),
+		Endpoint:   cbSrv.URL,
+		HTTPClient: cbSrv.Client(),
+	}
+	if _, err := cbHost.Resolve(sess); err == nil {
+		t.Fatal("expected catbox invalid response error")
+	}
+	lbHost := &LitterboxHost{
+		Source:     &mockSource{}, // no image -> PrimaryImageURL fails
+		CachePath:  filepath.Join(t.TempDir(), "lb.json"),
+		Endpoint:   cbSrv.URL,
+		HTTPClient: cbSrv.Client(),
+	}
+	if _, err := lbHost.Resolve(sess); err == nil {
+		t.Fatal("expected litterbox ErrNoImage error")
+	}
 }
 
 func TestFormattersAndTypes(t *testing.T) {

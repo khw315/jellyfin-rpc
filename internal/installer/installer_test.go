@@ -190,11 +190,20 @@ func TestPlatformDetectAndPaths(t *testing.T) {
 		t.Fatalf("defaultPaths(linux) = %q, %q, %v", binL, cfgL, err)
 	}
 
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if binL2, cfgL2, err := defaultPaths("linux"); err != nil || !strings.Contains(binL2, "jellyfin-rpc") || !strings.Contains(cfgL2, ".config") {
+		t.Fatalf("defaultPaths(linux default) = %q, %q, %v", binL2, cfgL2, err)
+	}
+
 	t.Setenv("LOCALAPPDATA", `C:\Local`)
 	t.Setenv("APPDATA", `C:\Roaming`)
 	binW, cfgW, err := defaultPaths("windows")
 	if err != nil || !strings.Contains(binW, "jellyfin-rpc.exe") || !strings.Contains(cfgW, "jellyfin-rpc") {
 		t.Fatalf("defaultPaths(windows) = %q, %q, %v", binW, cfgW, err)
+	}
+	t.Setenv("LOCALAPPDATA", "")
+	if _, _, err := defaultPaths("windows"); err == nil {
+		t.Fatal("expected error when LOCALAPPDATA is unset")
 	}
 }
 

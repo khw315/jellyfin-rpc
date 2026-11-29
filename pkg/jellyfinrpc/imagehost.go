@@ -30,6 +30,87 @@ func candidateImageIDs(s *Session) []string {
 	return []string{s.ItemID}
 }
 
+func fetchProcessedImage(src SessionSource, proc *imgproc.Processor, s *Session) ([]byte, error) {
+	imgURL, err := src.PrimaryImageURL(candidateImageIDs(s))
+	if err != nil {
+		return nil, err
+	}
+	raw, err := src.DownloadImage(imgURL)
+	if err != nil {
+		return nil, err
+	}
+	if proc != nil {
+		return proc.Process(raw)
+	}
+	return raw, nil
+}
+
+func resolveCachedURL(cachePath, itemID string, uploadFn func() (string, error)) (string, error) {
+	entries, err := readJSONCache[imgurCacheEntry](cachePath)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.ID == itemID {
+			if _, err := url.ParseRequestURI(entry.URL); err != nil {
+				return "", err
+			}
+			return entry.URL, nil
+		}
+	}
+	uploaded, err := uploadFn()
+	if err != nil {
+		return "", err
+	}
+	entries = append(entries, imgurCacheEntry{ID: itemID, URL: uploaded})
+	if err := writeJSONCache(cachePath, entries); err != nil {
+		return "", err
+	}
+	return uploaded, nil
+}
+
+func uploadMultipartImage(client *http.Client, endpoint, provider, filename string, fields map[string]string, raw []byte) (string, error) {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	part, err := mw.CreateFormFile("fileToUpload", filename)
+	if err != nil {
+		return "", err
+	}
+	if _, err := part.Write(raw); err != nil {
+		return "", err
+	}
+	if err := mw.Close(); err != nil {
+		return "", err
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	req, err := http.NewRequest(http.MethodPost, endpoint, &body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	resBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	resURL := strings.TrimSpace(string(resBytes))
+	if _, err := url.ParseRequestURI(resURL); err != nil {
+		return "", fmt.Errorf("invalid %s response %q: %w", provider, resURL, err)
+	}
+	return resURL, nil
+}
+
 // DirectImageHost returns the Jellyfin server's direct Primary image URL.
 type DirectImageHost struct {
 	Source SessionSource
@@ -46,55 +127,25 @@ type imgurCacheEntry struct {
 
 // ImgurHost uploads Jellyfin artwork to Imgur and caches URLs in a JSON file.
 type ImgurHost struct {
-	Source        SessionSource
-	ClientID      string
-	CachePath     string
-	Processor     *imgproc.Processor // nil disables image processing
-	Endpoint      string             // defaults to https://api.imgur.com/3/image
-	HTTPClient    *http.Client
+	Source     SessionSource
+	ClientID   string
+	CachePath  string
+	Processor  *imgproc.Processor // nil disables image processing
+	Endpoint   string             // defaults to https://api.imgur.com/3/image
+	HTTPClient *http.Client
 }
 
 func (h *ImgurHost) Resolve(s *Session) (string, error) {
-	entries, err := readJSONCache[imgurCacheEntry](h.CachePath)
-	if err != nil {
-		return "", err
-	}
-	for _, entry := range entries {
-		if entry.ID == s.ItemID {
-			if _, err := url.ParseRequestURI(entry.URL); err != nil {
-				return "", err
-			}
-			return entry.URL, nil
-		}
-	}
-
-	uploaded, err := h.upload(s)
-	if err != nil {
-		return "", err
-	}
-	entries = append(entries, imgurCacheEntry{ID: s.ItemID, URL: uploaded})
-	if err := writeJSONCache(h.CachePath, entries); err != nil {
-		return "", err
-	}
-	return uploaded, nil
+	return resolveCachedURL(h.CachePath, s.ItemID, func() (string, error) {
+		return h.upload(s)
+	})
 }
 
 func (h *ImgurHost) upload(s *Session) (string, error) {
-	imgURL, err := h.Source.PrimaryImageURL(candidateImageIDs(s))
+	raw, err := fetchProcessedImage(h.Source, h.Processor, s)
 	if err != nil {
 		return "", err
 	}
-	raw, err := h.Source.DownloadImage(imgURL)
-	if err != nil {
-		return "", err
-	}
-	if h.Processor != nil {
-		raw, err = h.Processor.Process(raw)
-		if err != nil {
-			return "", err
-		}
-	}
-
 	endpoint := h.Endpoint
 	if endpoint == "" {
 		endpoint = "https://api.imgur.com/3/image"
@@ -204,66 +255,16 @@ func (h *LitterboxHost) Resolve(s *Session) (string, error) {
 }
 
 func (h *LitterboxHost) upload(s *Session, now time.Time) (string, error) {
-	imgURL, err := h.Source.PrimaryImageURL(candidateImageIDs(s))
+	raw, err := fetchProcessedImage(h.Source, h.Processor, s)
 	if err != nil {
 		return "", err
 	}
-	raw, err := h.Source.DownloadImage(imgURL)
-	if err != nil {
-		return "", err
-	}
-	if h.Processor != nil {
-		raw, err = h.Processor.Process(raw)
-		if err != nil {
-			return "", err
-		}
-	}
-
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	_ = mw.WriteField("reqtype", "fileupload")
-	_ = mw.WriteField("time", "72h")
-	part, err := mw.CreateFormFile("fileToUpload", now.Format(time.RFC3339)+".jpg")
-	if err != nil {
-		return "", err
-	}
-	if _, err := part.Write(raw); err != nil {
-		return "", err
-	}
-	if err := mw.Close(); err != nil {
-		return "", err
-	}
-
 	endpoint := h.Endpoint
 	if endpoint == "" {
 		endpoint = "https://litterbox.catbox.moe/resources/internals/api.php"
 	}
-	httpClient := h.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
-	}
-
-	req, err := http.NewRequest(http.MethodPost, endpoint, &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	resBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	resURL := strings.TrimSpace(string(resBytes))
-	if _, err := url.ParseRequestURI(resURL); err != nil {
-		return "", fmt.Errorf("invalid litterbox response %q: %w", resURL, err)
-	}
-	return resURL, nil
+	fields := map[string]string{"reqtype": "fileupload", "time": "72h"}
+	return uploadMultipartImage(h.HTTPClient, endpoint, "litterbox", now.Format(time.RFC3339)+".jpg", fields, raw)
 }
 
 // CatboxHost uploads Jellyfin artwork permanently to catbox.moe with local JSON cache.
@@ -277,116 +278,50 @@ type CatboxHost struct {
 }
 
 func (h *CatboxHost) Resolve(s *Session) (string, error) {
-	entries, err := readJSONCache[imgurCacheEntry](h.CachePath)
-	if err != nil {
-		return "", err
-	}
-	for _, entry := range entries {
-		if entry.ID == s.ItemID {
-			if _, err := url.ParseRequestURI(entry.URL); err != nil {
-				return "", err
-			}
-			return entry.URL, nil
-		}
-	}
-
-	uploaded, err := h.upload(s)
-	if err != nil {
-		return "", err
-	}
-	entries = append(entries, imgurCacheEntry{ID: s.ItemID, URL: uploaded})
-	if err := writeJSONCache(h.CachePath, entries); err != nil {
-		return "", err
-	}
-	return uploaded, nil
+	return resolveCachedURL(h.CachePath, s.ItemID, func() (string, error) {
+		return h.upload(s)
+	})
 }
 
 func (h *CatboxHost) upload(s *Session) (string, error) {
-	imgURL, err := h.Source.PrimaryImageURL(candidateImageIDs(s))
+	raw, err := fetchProcessedImage(h.Source, h.Processor, s)
 	if err != nil {
 		return "", err
 	}
-	raw, err := h.Source.DownloadImage(imgURL)
-	if err != nil {
-		return "", err
-	}
-	if h.Processor != nil {
-		raw, err = h.Processor.Process(raw)
-		if err != nil {
-			return "", err
-		}
-	}
-
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	_ = mw.WriteField("reqtype", "fileupload")
-	if h.UserHash != "" {
-		_ = mw.WriteField("userhash", h.UserHash)
-	}
-	part, err := mw.CreateFormFile("fileToUpload", s.ItemID+".png")
-	if err != nil {
-		return "", err
-	}
-	if _, err := part.Write(raw); err != nil {
-		return "", err
-	}
-	if err := mw.Close(); err != nil {
-		return "", err
-	}
-
 	endpoint := h.Endpoint
 	if endpoint == "" {
 		endpoint = "https://catbox.moe/user/api.php"
 	}
-	httpClient := h.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+	fields := map[string]string{"reqtype": "fileupload"}
+	if h.UserHash != "" {
+		fields["userhash"] = h.UserHash
 	}
-
-	req, err := http.NewRequest(http.MethodPost, endpoint, &body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	resBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	resURL := strings.TrimSpace(string(resBytes))
-	if _, err := url.ParseRequestURI(resURL); err != nil {
-		return "", fmt.Errorf("invalid catbox response %q: %w", resURL, err)
-	}
-	return resURL, nil
+	return uploadMultipartImage(h.HTTPClient, endpoint, "catbox", s.ItemID+".png", fields, raw)
 }
 
 func readJSONCache[T any](path string) ([]T, error) {
 	if raw, err := os.ReadFile(path); err == nil {
 		var entries []T
-		if json.Unmarshal(raw, &entries) == nil {
+		if err := json.Unmarshal(raw, &entries); err == nil {
 			return entries, nil
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	// Reset corrupt or missing cache to empty array.
+	if err := writeJSONCache(path, []T{}); err != nil {
 		return nil, err
 	}
-	empty := []T{}
-	if err := writeJSONCache(path, empty); err != nil {
-		return nil, err
-	}
-	return empty, nil
+	return []T{}, nil
 }
 
 func writeJSONCache[T any](path string, entries []T) error {
-	data, err := json.Marshal(entries)
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o644)
+	return os.WriteFile(path, data, 0o600)
 }

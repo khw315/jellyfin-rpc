@@ -35,5 +35,8 @@ jobs:
           args: >
             -Dsonar.organization=${{ steps.auth.outputs.organization }}
             -Dsonar.projectKey=${{ steps.auth.outputs.project-key }}
+            -Dsonar.exclusions=**/*_test.go
+            -Dsonar.tests=.
+            -Dsonar.test.inclusions=**/*_test.go
             -Dsonar.go.coverage.reportPaths=coverage.out
-            -Dsonar.coverage.exclusions=scripts/**,**/*_windows.go,**/*_darwin.go,**/updates_noupdates.go
+            -Dsonar.coverage.exclusions=scripts/**,**/*_windows.go,**/*_darwin.go,**/updates_disabled.go

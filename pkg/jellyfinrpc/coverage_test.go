@@ -434,21 +434,21 @@ func TestClientImageFallbackAndEquivalentDiffs(t *testing.T) {
 		t.Fatalf("SetActivityFromSessions: %v", err)
 	}
 
-	// Cover equivalent() comparison branches
-	a := discordipc.Activity{Details: "A", State: "S"}
-	b := discordipc.Activity{Details: "A", State: "S", Buttons: []discordipc.Button{{Label: "L", URL: "https://e.com"}}}
-	if equivalent(a, b) {
-		t.Fatal("expected different buttons to be non-equivalent")
+	// Cover activitySnapshot.equivalent() branches
+	s1 := activitySnapshot{details: "A", state: "S", playKind: PlayTimePlaying, startUnix: 100}
+	s2 := activitySnapshot{details: "A", state: "S", playKind: PlayTimePlaying, startUnix: 102}
+	s3 := activitySnapshot{details: "A", state: "S", playKind: PlayTimePlaying, startUnix: 90}
+	s4 := activitySnapshot{details: "B", state: "S", playKind: PlayTimePaused}
+	if !s1.equivalent(s2) {
+		t.Fatal("expected snapshots within 3s to be equivalent")
 	}
-	t1, t2 := int64(100), int64(200)
-	c1 := discordipc.Activity{Details: "A", Timestamps: &discordipc.Timestamps{Start: &t1}}
-	c2 := discordipc.Activity{Details: "A", Timestamps: &discordipc.Timestamps{Start: &t2}}
-	if equivalent(c1, c2) {
-		t.Fatal("expected different timestamps to be non-equivalent")
+	if s1.equivalent(s3) {
+		t.Fatal("expected snapshots >3s apart to differ")
 	}
-	d1 := discordipc.Activity{Details: "A", Assets: &discordipc.Assets{LargeImage: "x"}}
-	d2 := discordipc.Activity{Details: "A", Assets: &discordipc.Assets{LargeImage: "y"}}
-	if equivalent(d1, d2) {
-		t.Fatal("expected different assets to be non-equivalent")
+	if s1.equivalent(s4) {
+		t.Fatal("expected different details to differ")
+	}
+	if !s4.equivalent(activitySnapshot{details: "B", state: "S", playKind: PlayTimePaused}) {
+		t.Fatal("expected identical paused snapshots to be equivalent")
 	}
 }

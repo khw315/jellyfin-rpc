@@ -289,3 +289,65 @@ func TestConfigWizardAllBranches(t *testing.T) {
 		t.Fatal("expected litterbox images map")
 	}
 }
+
+type errDownloader struct{}
+
+func (errDownloader) Download(_, _ string, _ bool) error { return os.ErrPermission }
+
+type errService struct{ startFound bool; startErr, installErr, uninstallErr error }
+
+func (e errService) Stop() error                  { return nil }
+func (e errService) StartExisting() (bool, error) { return e.startFound, e.startErr }
+func (e errService) Install() error               { return e.installErr }
+func (e errService) Uninstall() error             { return e.uninstallErr }
+
+func TestManagerAndDownloaderErrorPaths(t *testing.T) {
+	dir := t.TempDir()
+	info := PlatformInfo{
+		OS:        "linux",
+		Arch:      "amd64",
+		Asset:     "jellyfin-rpc-x86_64-linux",
+		BinPath:   filepath.Join(dir, "bin", "jellyfin-rpc"),
+		ConfigDir: filepath.Join(dir, "cfg"),
+	}
+	var out bytes.Buffer
+	wiz := NewConfigWizard(strings.NewReader(""), &out)
+
+	// Install download failure
+	m1 := NewManager(info, errDownloader{}, errService{}, wiz, &out)
+	if err := m1.Install(InstallOptions{Yes: true}); err == nil {
+		t.Fatal("expected Install download error")
+	}
+	// Install service failure
+	m2 := NewManager(info, &fakeDownloader{}, errService{installErr: os.ErrPermission}, wiz, &out)
+	if err := m2.Install(InstallOptions{Yes: true}); err == nil {
+		t.Fatal("expected Install service error")
+	}
+	// Update with no existing service (restarted == false)
+	m3 := NewManager(info, &fakeDownloader{}, errService{startFound: false}, wiz, &out)
+	if err := m3.Update(UpdateOptions{}); err != nil {
+		t.Fatalf("Update(no service): %v", err)
+	}
+	// Update service start error
+	m4 := NewManager(info, &fakeDownloader{}, errService{startFound: true, startErr: os.ErrPermission}, wiz, &out)
+	if err := m4.Update(UpdateOptions{}); err == nil {
+		t.Fatal("expected Update start error")
+	}
+	// Update download error
+	m5 := NewManager(info, errDownloader{}, errService{}, wiz, &out)
+	if err := m5.Update(UpdateOptions{}); err == nil {
+		t.Fatal("expected Update download error")
+	}
+	// Uninstall error
+	m6 := NewManager(info, &fakeDownloader{}, errService{uninstallErr: os.ErrPermission}, wiz, &out)
+	if err := m6.Uninstall(false); err == nil {
+		t.Fatal("expected Uninstall error")
+	}
+	// Downloader with default Client == nil + blocked parent path
+	blocker := filepath.Join(dir, "file-not-dir")
+	_ = os.WriteFile(blocker, []byte("x"), 0o600)
+	dl := &HTTPDownloader{}
+	if err := dl.Download("http://127.0.0.1:1/x", filepath.Join(blocker, "child"), false); err == nil {
+		t.Fatal("expected MkdirAll error")
+	}
+}

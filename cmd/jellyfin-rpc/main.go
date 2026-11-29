@@ -304,6 +304,53 @@ func handleActivityResult(ctx context.Context, client *jellyfinrpc.Client, curre
 	return true
 }
 
+type runtimeState struct {
+	conf             Config
+	client           *jellyfinrpc.Client
+	lastModTime      time.Time
+	currentAppID     string
+	currentlyPlaying string
+	wsCancel         context.CancelFunc
+}
+
+func reloadConfigIfChanged(ctx context.Context, confPath, urlsPath, latestUpdate string, wsCh chan []jellyfinrpc.RawSession, wsConnected *atomic.Bool, st *runtimeState) bool {
+	mt := fileModTime(confPath)
+	if mt.IsZero() || mt.Equal(st.lastModTime) {
+		return true
+	}
+	st.lastModTime = mt
+	newConf, err := LoadConfig(confPath)
+	if err != nil {
+		slog.Warn("Config changed but failed to reload; keeping previous config", "err", err)
+		return true
+	}
+	newAppID := appIDOf(newConf)
+	var reuse jellyfinrpc.PresenceSender
+	if newAppID == st.currentAppID {
+		reuse = st.client.Presence()
+	}
+	newClient, err := buildClient(newConf, urlsPath, reuse, latestUpdate)
+	if err != nil {
+		slog.Warn("Failed to rebuild client from updated config", "err", err)
+		return true
+	}
+	if reuse == nil {
+		_ = st.client.ClearActivity()
+		_ = st.client.Close()
+		if err := retryWithBackoff(ctx, "connect", newClient.Connect); err != nil {
+			return false
+		}
+		st.currentAppID = newAppID
+	}
+	st.wsCancel()
+	st.conf = newConf
+	st.client = newClient
+	st.currentlyPlaying = ""
+	st.wsCancel = startWSWatcher(ctx, st.conf, wsCh, wsConnected)
+	slog.Info("Config reloaded", "path", confPath)
+	return true
+}
+
 func main() {
 	if handled, code := maybeRunSubcommand(os.Args[1:]); handled {
 		os.Exit(code)
@@ -381,11 +428,17 @@ func main() {
 	wsCh := make(chan []jellyfinrpc.RawSession, 1)
 	var wsConnected atomic.Bool
 	wsCancel := startWSWatcher(ctx, conf, wsCh, &wsConnected)
-	defer func() { wsCancel() }()
+	state := &runtimeState{
+		conf:         conf,
+		client:       client,
+		lastModTime:  lastModTime,
+		currentAppID: currentAppID,
+		wsCancel:     wsCancel,
+	}
+	defer func() { state.wsCancel() }()
 
-	var currentlyPlaying string
 	handleActivity := func(activity string, err error) bool {
-		return handleActivityResult(ctx, client, &currentlyPlaying, activity, err)
+		return handleActivityResult(ctx, state.client, &state.currentlyPlaying, activity, err)
 	}
 
 	for {
@@ -396,49 +449,21 @@ func main() {
 		case <-updateTicker.C:
 			if latest := checkLatestVersion(latestUpdate); latest != "" {
 				latestUpdate = latest
-				client.SetUpdateVersion(latestUpdate)
+				state.client.SetUpdateVersion(latestUpdate)
 			}
 		case sessions := <-wsCh:
-			activity, _, err := client.SetActivityFromSessions(sessions)
+			activity, _, err := state.client.SetActivityFromSessions(sessions)
 			if !handleActivity(activity, err) {
 				return
 			}
 		case <-ticker.C:
-			// Hot-reload config if main.json modification time changed.
-			if mt := fileModTime(confPath); !mt.IsZero() && !mt.Equal(lastModTime) {
-				lastModTime = mt
-				if newConf, err := LoadConfig(confPath); err != nil {
-					slog.Warn("Config changed but failed to reload; keeping previous config", "err", err)
-				} else {
-					newAppID := appIDOf(newConf)
-					var reuse jellyfinrpc.PresenceSender
-					if newAppID == currentAppID {
-						reuse = client.Presence()
-					}
-					if newClient, err := buildClient(newConf, urlsPath, reuse, latestUpdate); err != nil {
-						slog.Warn("Failed to rebuild client from updated config", "err", err)
-					} else {
-						if reuse == nil {
-							_ = client.ClearActivity()
-							_ = client.Close()
-							if err := retryWithBackoff(ctx, "connect", newClient.Connect); err != nil {
-								return
-							}
-							currentAppID = newAppID
-						}
-						wsCancel()
-						conf = newConf
-						client = newClient
-						currentlyPlaying = ""
-						wsCancel = startWSWatcher(ctx, conf, wsCh, &wsConnected)
-						slog.Info("Config reloaded", "path", confPath)
-					}
-				}
+			if !reloadConfigIfChanged(ctx, confPath, urlsPath, latestUpdate, wsCh, &wsConnected, state) {
+				return
 			}
 
 			// When WebSocket is connected, real-time pushes handle updates; fall back to HTTP polling otherwise.
 			if !wsConnected.Load() {
-				activity, err := client.SetActivity()
+				activity, err := state.client.SetActivity()
 				if !handleActivity(activity, err) {
 					return
 				}

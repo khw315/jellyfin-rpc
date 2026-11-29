@@ -313,3 +313,59 @@ func TestParseArgsHandleActivityAndDispatchSubcommand(t *testing.T) {
 		t.Fatalf("expected uninstall failure code 1, got %d", code)
 	}
 }
+
+func TestReloadConfigIfChanged(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "main.json")
+	urlsPath := filepath.Join(dir, "urls.json")
+	valid := `{"jellyfin":{"url":"http://localhost:8096","api_key":"k","username":"alice","realtime":false}}`
+	_ = os.WriteFile(cfgPath, []byte(valid), 0o600)
+
+	conf, err := LoadConfig(cfgPath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	client, err := buildClient(conf, urlsPath, &stubPresence{}, "")
+	if err != nil {
+		t.Fatalf("buildClient: %v", err)
+	}
+	var wsConnected atomic.Bool
+	wsCh := make(chan []jellyfinrpc.RawSession, 1)
+	st := &runtimeState{
+		conf:             conf,
+		client:           client,
+		lastModTime:      fileModTime(cfgPath),
+		currentAppID:     appIDOf(conf),
+		currentlyPlaying: "Song",
+		wsCancel:         func() {},
+	}
+
+	// Unchanged modTime -> no-op
+	if !reloadConfigIfChanged(context.Background(), cfgPath, urlsPath, "", wsCh, &wsConnected, st) {
+		t.Fatal("expected true on unchanged config")
+	}
+
+	// Invalid JSON -> warn and keep previous config
+	st.lastModTime = time.Time{}
+	_ = os.WriteFile(cfgPath, []byte(`{bad json`), 0o600)
+	if !reloadConfigIfChanged(context.Background(), cfgPath, urlsPath, "", wsCh, &wsConnected, st) {
+		t.Fatal("expected true on invalid config reload")
+	}
+
+	// Valid reload with same AppID -> reuses presence and resets currentlyPlaying
+	st.lastModTime = time.Time{}
+	_ = os.WriteFile(cfgPath, []byte(valid), 0o600)
+	if !reloadConfigIfChanged(context.Background(), cfgPath, urlsPath, "", wsCh, &wsConnected, st) {
+		t.Fatal("expected true on valid config reload")
+	}
+	if st.currentlyPlaying != "" {
+		t.Fatalf("expected currentlyPlaying reset, got %q", st.currentlyPlaying)
+	}
+
+	// Invalid URL in valid JSON -> buildClient fails, keeps previous client
+	st.lastModTime = time.Time{}
+	_ = os.WriteFile(cfgPath, []byte(`{"jellyfin":{"url":"://bad","api_key":"k","username":"alice"}}`), 0o600)
+	if !reloadConfigIfChanged(context.Background(), cfgPath, urlsPath, "", wsCh, &wsConnected, st) {
+		t.Fatal("expected true on buildClient error during reload")
+	}
+}

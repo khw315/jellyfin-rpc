@@ -86,4 +86,25 @@ func TestLinuxServiceManagers(t *testing.T) {
 	if err := ct.Uninstall(); err != nil {
 		t.Fatalf("Crontab Uninstall: %v", err)
 	}
+
+	// Error branches + default XDG_CONFIG_HOME fallback
+	t.Setenv("XDG_CONFIG_HOME", "")
+	failBin := filepath.Join(tmp, "fail-bin.sh")
+	_ = os.WriteFile(failBin, []byte("#!/bin/sh\nexit 1\n"), 0o700)
+	sdFail := &SystemdUserService{info: info, out: &out, systemctlBin: failBin}
+	if !strings.Contains(sdFail.unitPath(), ".config") {
+		t.Fatalf("expected default .config unitPath, got %q", sdFail.unitPath())
+	}
+	if err := sdFail.Install(); err == nil {
+		t.Fatal("expected Systemd Install error on failing systemctl")
+	}
+	if started, err := sdFail.StartExisting(); !started || err == nil {
+		t.Fatalf("expected StartExisting error, got started=%v err=%v", started, err)
+	}
+	_ = os.Remove(sdFail.unitPath())
+
+	ctFail := &CrontabService{info: info, out: &out, crontabBin: failBin, pkillBin: failBin}
+	if err := ctFail.Install(); err == nil {
+		t.Fatal("expected Crontab Install error on failing crontab")
+	}
 }

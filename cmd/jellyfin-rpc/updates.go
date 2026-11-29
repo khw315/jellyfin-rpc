@@ -12,7 +12,7 @@ import (
 	"github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc"
 )
 
-const (
+var (
 	latestReleaseURL = "https://github.com/khw315/jellyfin-rpc/releases/latest"
 	releaseTagPrefix = "https://github.com/khw315/jellyfin-rpc/releases/tag/"
 )

@@ -3,6 +3,8 @@ package installer
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,5 +129,163 @@ func TestConfigWizardInteractive(t *testing.T) {
 	imgs := parsed["images"].(map[string]any)
 	if imgs["catbox_images"] != true {
 		t.Fatalf("expected catbox_images=true, got %+v", imgs)
+	}
+}
+
+func TestHTTPDownloader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ok" {
+			_, _ = w.Write([]byte("payload-v1"))
+			return
+		}
+		if r.URL.Path == "/v2" {
+			_, _ = w.Write([]byte("payload-v2"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	dl := &HTTPDownloader{Client: srv.Client(), Out: &out}
+	dest := filepath.Join(t.TempDir(), "bin", "jellyfin-rpc")
+
+	if err := dl.Download(srv.URL+"/ok", dest, true); err != nil {
+		t.Fatalf("Download v1: %v", err)
+	}
+	got, _ := os.ReadFile(dest)
+	if string(got) != "payload-v1" {
+		t.Fatalf("got %q", got)
+	}
+
+	// Overwrite existing file (exercises Windows .old rename-swap too)
+	if err := dl.Download(srv.URL+"/v2", dest, false); err != nil {
+		t.Fatalf("Download v2: %v", err)
+	}
+	got2, _ := os.ReadFile(dest)
+	if string(got2) != "payload-v2" {
+		t.Fatalf("got %q", got2)
+	}
+
+	if err := dl.Download(srv.URL+"/missing", dest, false); err == nil {
+		t.Fatal("expected HTTP 404 error")
+	}
+	if err := dl.Download("://bad", dest, false); err == nil {
+		t.Fatal("expected invalid url error")
+	}
+}
+
+func TestPlatformDetectAndPaths(t *testing.T) {
+	info, err := Detect()
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	if !strings.HasSuffix(info.ConfigPath(), "main.json") || !strings.HasSuffix(info.URLsPath(), "urls.json") {
+		t.Fatalf("unexpected paths: %s, %s", info.ConfigPath(), info.URLsPath())
+	}
+
+	t.Setenv("XDG_CONFIG_HOME", "/tmp/xdg")
+	binL, cfgL, err := defaultPaths("linux")
+	if err != nil || !strings.Contains(binL, "jellyfin-rpc") || !strings.Contains(cfgL, "jellyfin-rpc") {
+		t.Fatalf("defaultPaths(linux) = %q, %q, %v", binL, cfgL, err)
+	}
+
+	t.Setenv("LOCALAPPDATA", `C:\Local`)
+	t.Setenv("APPDATA", `C:\Roaming`)
+	binW, cfgW, err := defaultPaths("windows")
+	if err != nil || !strings.Contains(binW, "jellyfin-rpc.exe") || !strings.Contains(cfgW, "jellyfin-rpc") {
+		t.Fatalf("defaultPaths(windows) = %q, %q, %v", binW, cfgW, err)
+	}
+}
+
+func TestManagerInstallAndPurge(t *testing.T) {
+	dir := t.TempDir()
+	info := PlatformInfo{
+		OS:        "linux",
+		Arch:      "amd64",
+		Asset:     "jellyfin-rpc-x86_64-linux",
+		BinPath:   filepath.Join(dir, "bin", "jellyfin-rpc"),
+		ConfigDir: filepath.Join(dir, "cfg"),
+	}
+	dl := &fakeDownloader{}
+	svc := &fakeService{}
+	var out bytes.Buffer
+	mgr := NewManager(info, dl, svc, NewConfigWizard(strings.NewReader(""), &out), &out)
+
+	// Non-interactive --yes install
+	if err := mgr.Install(InstallOptions{Yes: true}); err != nil {
+		t.Fatalf("Install(--yes): %v", err)
+	}
+	if len(dl.calls) != 2 {
+		t.Fatalf("expected 2 downloads (config + binary), got %+v", dl.calls)
+	}
+
+	// Interactive install reusing existing config + pinned version + no service
+	if err := mgr.Install(InstallOptions{UseExistingConfig: true, Version: "v2.4.0", NoService: true}); err != nil {
+		t.Fatalf("Install(existing): %v", err)
+	}
+
+	// Uninstall with purge
+	if err := mgr.Uninstall(true); err != nil {
+		t.Fatalf("Uninstall(purge): %v", err)
+	}
+	if _, err := os.Stat(info.ConfigDir); !os.IsNotExist(err) {
+		t.Fatal("expected config dir to be purged")
+	}
+}
+
+func TestConfigWizardAllBranches(t *testing.T) {
+	answers := strings.Join([]string{
+		"https://jf.example.com", // url (https triggers self-signed prompt)
+		"secret-key",             // api key
+		"",                       // empty username fallback
+		"y",                      // self-signed cert
+		"state",                  // status_display_type = state
+		"y",                      // customize music
+		"year, album",            // music display
+		"|",                      // music separator
+		"y",                      // customize movies
+		"year, genres",           // movies display
+		"/",                      // movies separator
+		"y",                      // blacklist
+		"music",                  // blacklisted media types
+		"Private",                // blacklisted libraries
+		"n",                      // hide episode names (show_simple=true)
+		"y",                      // leading 0
+		"y",                      // divider
+		"999999",                 // custom discord app id
+		"n",                      // hide paused
+		"y",                      // custom buttons
+		"Site",                   // btn 1 name
+		"https://example.com",    // btn 1 url
+		"",                       // btn 2 skip name
+		"",                       // btn 2 skip url
+		"y",                      // images
+		"y",                      // imgur
+		"imgur-cid",              // imgur client id
+	}, "\n") + "\n"
+
+	cfgPath := filepath.Join(t.TempDir(), "main.json")
+	var out bytes.Buffer
+	wiz := NewConfigWizard(strings.NewReader(answers), &out)
+	if err := wiz.Run(cfgPath, false); err != nil {
+		t.Fatalf("wizard.Run: %v", err)
+	}
+	// Run again with useExisting=true
+	if err := wiz.Run(cfgPath, true); err != nil {
+		t.Fatalf("wizard.Run(existing): %v", err)
+	}
+	// Also test litterbox + no-images + status_display_type=3
+	wiz2 := NewConfigWizard(strings.NewReader("invalid\nname\n"), &out)
+	if got := wiz2.chooseStatusDisplayType(); got != "name" {
+		t.Fatalf("chooseStatusDisplayType = %q", got)
+	}
+	wiz3 := NewConfigWizard(strings.NewReader("n\n"), &out)
+	if imgur, catbox, images := wiz3.promptImages(); imgur != nil || catbox != nil || images != nil {
+		t.Fatalf("expected all nil when images disabled")
+	}
+	wiz4 := NewConfigWizard(strings.NewReader("y\nn\nn\ny\n"), &out)
+	if _, _, images := wiz4.promptImages(); images == nil {
+		t.Fatal("expected litterbox images map")
 	}
 }

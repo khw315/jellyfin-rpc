@@ -3,7 +3,9 @@ package discordipc
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -102,5 +104,60 @@ func TestClientHandshakeSetAndClear(t *testing.T) {
 	var clearCmd setActivityCommand
 	if err := json.Unmarshal(p2, &clearCmd); err != nil || clearCmd.Args.Activity != nil {
 		t.Fatalf("expected nil activity on clear, got: %s", p2)
+	}
+}
+
+type failingWriteConn struct{ fakeIPCConn }
+
+func (f *failingWriteConn) Write(_ []byte) (int, error) { return 0, errors.New("write failed") }
+
+func TestClientErrorsAndReconnect(t *testing.T) {
+	c := NewClient("12345")
+	if c.clientID != "12345" {
+		t.Fatalf("clientID = %q", c.clientID)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close on nil conn: %v", err)
+	}
+	if err := c.SetActivity(Activity{Details: "x"}); err == nil {
+		t.Fatal("expected error when not connected")
+	}
+
+	// Dial failure
+	c.dial = func() (io.ReadWriteCloser, error) { return nil, errors.New("no socket") }
+	if err := c.Connect(); err == nil {
+		t.Fatal("expected dial error")
+	}
+
+	// Handshake write failure
+	c.dial = func() (io.ReadWriteCloser, error) { return &failingWriteConn{}, nil }
+	if err := c.Connect(); err == nil {
+		t.Fatal("expected handshake write error")
+	}
+
+	// Handshake read failure (empty replies)
+	c.dial = func() (io.ReadWriteCloser, error) { return &fakeIPCConn{}, nil }
+	if err := c.Connect(); err == nil {
+		t.Fatal("expected handshake read error")
+	}
+
+	// Reconnect + Discord ERROR response
+	conn := &fakeIPCConn{}
+	_ = writeFrame(&conn.replies, opFrame, []byte(`{"evt":"READY"}`))
+	_ = writeFrame(&conn.replies, opFrame, []byte(`{"evt":"ERROR","data":{"code":4000,"message":"invalid"}}`))
+	c.dial = func() (io.ReadWriteCloser, error) { return conn, nil }
+	if err := c.Reconnect(); err != nil {
+		t.Fatalf("Reconnect: %v", err)
+	}
+	if err := c.SetActivity(Activity{Details: "bad"}); err == nil || !strings.Contains(err.Error(), "invalid") {
+		t.Fatalf("expected discord ipc error, got %v", err)
+	}
+
+	// Truncated readFrame
+	if _, _, err := readFrame(bytes.NewReader([]byte{1, 2})); err == nil {
+		t.Fatal("expected header EOF")
+	}
+	if _, _, err := readFrame(bytes.NewReader([]byte{1, 0, 0, 0, 10, 0, 0, 0, 'a'})); err == nil {
+		t.Fatal("expected payload EOF")
 	}
 }

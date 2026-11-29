@@ -28,19 +28,24 @@ type cliArgs struct {
 }
 
 func parseArgs() cliArgs {
+	return parseArgsFrom(os.Args[1:])
+}
+
+func parseArgsFrom(raw []string) cliArgs {
 	var a cliArgs
-	flag.StringVar(&a.configPath, "c", "", "Path to the config file")
-	flag.StringVar(&a.configPath, "config", "", "Path to the config file")
-	flag.StringVar(&a.imageURLs, "i", "", "Path to image urls file for imgur/catbox/litterbox")
-	flag.StringVar(&a.imageURLs, "image-urls-file", "", "Path to image urls file for imgur/catbox/litterbox")
-	flag.IntVar(&a.waitTime, "t", 7, "Time to wait between loops in seconds")
-	flag.IntVar(&a.waitTime, "wait-time", 7, "Time to wait between loops in seconds")
-	flag.StringVar(&a.logLevel, "v", "info", "Sets the log level to one of: trace, debug, info, warn, error, off")
-	flag.StringVar(&a.logLevel, "log-level", "info", "Sets the log level to one of: trace, debug, info, warn, error, off")
-	flag.BoolVar(&a.showVersion, "V", false, "Print version")
-	flag.BoolVar(&a.showVersion, "version", false, "Print version")
-	flag.BoolVar(&a.checkMode, "check", false, "Verify config, Jellyfin API, and Discord IPC then exit")
-	flag.Parse()
+	fs := flag.NewFlagSet("jellyfin-rpc", flag.ContinueOnError)
+	fs.StringVar(&a.configPath, "c", "", "Path to the config file")
+	fs.StringVar(&a.configPath, "config", "", "Path to the config file")
+	fs.StringVar(&a.imageURLs, "i", "", "Path to image urls file for imgur/catbox/litterbox")
+	fs.StringVar(&a.imageURLs, "image-urls-file", "", "Path to image urls file for imgur/catbox/litterbox")
+	fs.IntVar(&a.waitTime, "t", 7, "Time to wait between loops in seconds")
+	fs.IntVar(&a.waitTime, "wait-time", 7, "Time to wait between loops in seconds")
+	fs.StringVar(&a.logLevel, "v", "info", "Sets the log level to one of: trace, debug, info, warn, error, off")
+	fs.StringVar(&a.logLevel, "log-level", "info", "Sets the log level to one of: trace, debug, info, warn, error, off")
+	fs.BoolVar(&a.showVersion, "V", false, "Print version")
+	fs.BoolVar(&a.showVersion, "version", false, "Print version")
+	fs.BoolVar(&a.checkMode, "check", false, "Verify config, Jellyfin API, and Discord IPC then exit")
+	_ = fs.Parse(raw)
 	return a
 }
 
@@ -275,6 +280,30 @@ func startWSWatcher(parent context.Context, conf Config, wsCh chan []jellyfinrpc
 	return cancel
 }
 
+func handleActivityResult(ctx context.Context, client *jellyfinrpc.Client, currentlyPlaying *string, activity string, err error) bool {
+	if err != nil {
+		if errors.Is(err, jellyfinrpc.ErrContentBlacklist) {
+			slog.Debug(err.Error())
+			return true
+		}
+		slog.Error(err.Error())
+		if err := retryWithBackoff(ctx, "reconnect", client.Reconnect); err != nil {
+			return false
+		}
+		slog.Info("Reconnected!")
+		return true
+	}
+	if activity == "" && *currentlyPlaying != "" {
+		_ = client.ClearActivity()
+		slog.Info("Cleared activity")
+		*currentlyPlaying = ""
+	} else if activity != *currentlyPlaying {
+		*currentlyPlaying = activity
+		slog.Info(*currentlyPlaying)
+	}
+	return true
+}
+
 func main() {
 	if handled, code := maybeRunSubcommand(os.Args[1:]); handled {
 		os.Exit(code)
@@ -356,27 +385,7 @@ func main() {
 
 	var currentlyPlaying string
 	handleActivity := func(activity string, err error) bool {
-		if err != nil {
-			if errors.Is(err, jellyfinrpc.ErrContentBlacklist) {
-				slog.Debug(err.Error())
-				return true
-			}
-			slog.Error(err.Error())
-			if err := retryWithBackoff(ctx, "reconnect", client.Reconnect); err != nil {
-				return false
-			}
-			slog.Info("Reconnected!")
-			return true
-		}
-		if activity == "" && currentlyPlaying != "" {
-			_ = client.ClearActivity()
-			slog.Info("Cleared activity")
-			currentlyPlaying = ""
-		} else if activity != currentlyPlaying {
-			currentlyPlaying = activity
-			slog.Info(currentlyPlaying)
-		}
-		return true
+		return handleActivityResult(ctx, client, &currentlyPlaying, activity, err)
 	}
 
 	for {

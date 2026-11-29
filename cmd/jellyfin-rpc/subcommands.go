@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/khw315/jellyfin-rpc/internal/installer"
@@ -28,10 +29,13 @@ func maybeRunSubcommand(args []string) (bool, int) {
 	svc := installer.NewServiceManager(info, dl, os.Stdout)
 	wiz := installer.NewConfigWizard(os.Stdin, os.Stdout)
 	mgr := installer.NewManager(info, dl, svc, wiz, os.Stdout)
+	return dispatchSubcommand(args, mgr, os.Stderr)
+}
 
-	switch sub {
+func dispatchSubcommand(args []string, mgr *installer.Manager, stderr io.Writer) (bool, int) {
+	switch args[0] {
 	case "install":
-		fs := flag.NewFlagSet("jellyfin-rpc install", flag.ExitOnError)
+		fs := flag.NewFlagSet("jellyfin-rpc install", flag.ContinueOnError)
 		var opts installer.InstallOptions
 		fs.BoolVar(&opts.Yes, "yes", false, "Non-interactive install (download example config if missing and enable service)")
 		fs.BoolVar(&opts.Yes, "y", false, "Non-interactive install")
@@ -41,30 +45,30 @@ func maybeRunSubcommand(args []string) (bool, int) {
 		fs.StringVar(&opts.Version, "version", "latest", "Release tag to install (default: latest)")
 		_ = fs.Parse(args[1:])
 		if err := mgr.Install(opts); err != nil {
-			fmt.Fprintf(os.Stderr, "Install failed: %v\n", err)
+			fmt.Fprintf(stderr, "Install failed: %v\n", err)
 			return true, 1
 		}
 		return true, 0
 
 	case "update":
-		fs := flag.NewFlagSet("jellyfin-rpc update", flag.ExitOnError)
+		fs := flag.NewFlagSet("jellyfin-rpc update", flag.ContinueOnError)
 		var opts installer.UpdateOptions
 		fs.StringVar(&opts.Version, "version", "latest", "Release tag to download (default: latest)")
 		fs.BoolVar(&opts.NoService, "no-service", false, "Do not restart existing background service")
 		_ = fs.Parse(args[1:])
 		if err := mgr.Update(opts); err != nil {
-			fmt.Fprintf(os.Stderr, "Update failed: %v\n", err)
+			fmt.Fprintf(stderr, "Update failed: %v\n", err)
 			return true, 1
 		}
 		return true, 0
 
 	case "uninstall":
-		fs := flag.NewFlagSet("jellyfin-rpc uninstall", flag.ExitOnError)
+		fs := flag.NewFlagSet("jellyfin-rpc uninstall", flag.ContinueOnError)
 		var purge bool
 		fs.BoolVar(&purge, "purge", false, "Also delete config directory (main.json & urls.json)")
 		_ = fs.Parse(args[1:])
 		if err := mgr.Uninstall(purge); err != nil {
-			fmt.Fprintf(os.Stderr, "Uninstall failed: %v\n", err)
+			fmt.Fprintf(stderr, "Uninstall failed: %v\n", err)
 			return true, 1
 		}
 		return true, 0

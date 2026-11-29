@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/khw315/jellyfin-rpc/internal/discordipc"
+	"github.com/khw315/jellyfin-rpc/internal/installer"
 	"github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc"
 )
 
@@ -218,5 +220,96 @@ func TestCheckLatestVersion(t *testing.T) {
 	srv.Close()
 	if got := checkLatestVersion(""); got != "" {
 		t.Fatalf("checkLatestVersion(closed) = %q, want empty", got)
+	}
+}
+
+type noopDownloader struct{ fail bool }
+
+func (d *noopDownloader) Download(_, dest string, _ bool) error {
+	if d.fail {
+		return errors.New("download failed")
+	}
+	_ = os.MkdirAll(filepath.Dir(dest), 0o755)
+	return os.WriteFile(dest, []byte("ok"), 0o600)
+}
+
+type noopService struct{ fail bool }
+
+func (s *noopService) Stop() error                  { return nil }
+func (s *noopService) StartExisting() (bool, error) { return true, nil }
+func (s *noopService) Install() error               { return nil }
+func (s *noopService) Uninstall() error {
+	if s.fail {
+		return errors.New("uninstall failed")
+	}
+	return nil
+}
+
+func TestParseArgsHandleActivityAndDispatchSubcommand(t *testing.T) {
+	parsed := parseArgsFrom([]string{"-c", "/tmp/main.json", "-i", "/tmp/urls.json", "-t", "5", "-v", "debug", "--check", "-V"})
+	if parsed.configPath != "/tmp/main.json" || parsed.imageURLs != "/tmp/urls.json" || parsed.waitTime != 5 || !parsed.checkMode || !parsed.showVersion {
+		t.Fatalf("unexpected parsed args: %+v", parsed)
+	}
+
+	c, err := jellyfinrpc.NewClientBuilder().
+		URL("http://localhost:8096").
+		APIKey("k").
+		Username("alice").
+		WithPresence(&stubPresence{}).
+		Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	var playing string
+	if !handleActivityResult(context.Background(), c, &playing, "Watching Matrix", nil) || playing != "Watching Matrix" {
+		t.Fatalf("playing = %q", playing)
+	}
+	if !handleActivityResult(context.Background(), c, &playing, "", nil) || playing != "" {
+		t.Fatalf("expected cleared playing, got %q", playing)
+	}
+	if !handleActivityResult(context.Background(), c, &playing, "", jellyfinrpc.ErrContentBlacklist) {
+		t.Fatal("blacklist error should keep running")
+	}
+	if !handleActivityResult(context.Background(), c, &playing, "", errors.New("transient")) {
+		t.Fatal("reconnectable error should keep running")
+	}
+
+	dir := t.TempDir()
+	info := installer.PlatformInfo{
+		OS:        "linux",
+		Arch:      "amd64",
+		Asset:     "jellyfin-rpc-x86_64-linux",
+		BinPath:   filepath.Join(dir, "bin", "jellyfin-rpc"),
+		ConfigDir: filepath.Join(dir, "cfg"),
+	}
+	var out, errOut bytes.Buffer
+	dl := &noopDownloader{}
+	svc := &noopService{}
+	mgr := installer.NewManager(info, dl, svc, installer.NewConfigWizard(strings.NewReader(""), &out), &out)
+
+	if handled, code := dispatchSubcommand([]string{"install", "--yes"}, mgr, &errOut); !handled || code != 0 {
+		t.Fatalf("dispatch install = %v, %d", handled, code)
+	}
+	if handled, code := dispatchSubcommand([]string{"update", "--version", "v2.4.0"}, mgr, &errOut); !handled || code != 0 {
+		t.Fatalf("dispatch update = %v, %d", handled, code)
+	}
+	if handled, code := dispatchSubcommand([]string{"uninstall", "--purge"}, mgr, &errOut); !handled || code != 0 {
+		t.Fatalf("dispatch uninstall = %v, %d", handled, code)
+	}
+	if handled, _ := dispatchSubcommand([]string{"other"}, mgr, &errOut); handled {
+		t.Fatal("unknown subcommand should return handled=false")
+	}
+
+	// Failure paths
+	dl.fail = true
+	svc.fail = true
+	if _, code := dispatchSubcommand([]string{"install", "--yes"}, mgr, &errOut); code != 1 {
+		t.Fatalf("expected install failure code 1, got %d", code)
+	}
+	if _, code := dispatchSubcommand([]string{"update"}, mgr, &errOut); code != 1 {
+		t.Fatalf("expected update failure code 1, got %d", code)
+	}
+	if _, code := dispatchSubcommand([]string{"uninstall"}, mgr, &errOut); code != 1 {
+		t.Fatalf("expected uninstall failure code 1, got %d", code)
 	}
 }

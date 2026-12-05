@@ -283,6 +283,11 @@ func startWSWatcher(parent context.Context, conf Config, wsCh chan []jellyfinrpc
 func handleActivityResult(ctx context.Context, client *jellyfinrpc.Client, currentlyPlaying *string, activity string, err error) bool {
 	if err != nil {
 		if errors.Is(err, jellyfinrpc.ErrContentBlacklist) {
+			if *currentlyPlaying != "" {
+				_ = client.ClearActivity()
+				slog.Info("Cleared activity (blacklisted item)")
+				*currentlyPlaying = ""
+			}
 			slog.Debug(err.Error())
 			return true
 		}

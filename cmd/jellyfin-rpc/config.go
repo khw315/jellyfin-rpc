@@ -114,7 +114,14 @@ func (u *flexibleUsernames) UnmarshalJSON(data []byte) error {
 	}
 	var single string
 	if err := json.Unmarshal(data, &single); err == nil {
-		*u = strings.Split(single, ",")
+		parts := strings.Split(single, ",")
+		cleaned := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				cleaned = append(cleaned, trimmed)
+			}
+		}
+		*u = cleaned
 		return nil
 	}
 	return errors.New("jellyfin.username must be a string or array of strings")

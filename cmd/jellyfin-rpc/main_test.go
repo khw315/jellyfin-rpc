@@ -264,11 +264,14 @@ func TestParseArgsHandleActivityAndDispatchSubcommand(t *testing.T) {
 	if !handleActivityResult(context.Background(), c, &playing, "Watching Matrix", nil) || playing != "Watching Matrix" {
 		t.Fatalf("playing = %q", playing)
 	}
+	if !handleActivityResult(context.Background(), c, &playing, "", jellyfinrpc.ErrContentBlacklist) || playing != "" {
+		t.Fatalf("blacklist error should clear active playing and keep running, got playing=%q", playing)
+	}
+	if !handleActivityResult(context.Background(), c, &playing, "Watching Matrix", nil) || playing != "Watching Matrix" {
+		t.Fatalf("playing = %q", playing)
+	}
 	if !handleActivityResult(context.Background(), c, &playing, "", nil) || playing != "" {
 		t.Fatalf("expected cleared playing, got %q", playing)
-	}
-	if !handleActivityResult(context.Background(), c, &playing, "", jellyfinrpc.ErrContentBlacklist) {
-		t.Fatal("blacklist error should keep running")
 	}
 	if !handleActivityResult(context.Background(), c, &playing, "", errors.New("transient")) {
 		t.Fatal("reconnectable error should keep running")
@@ -367,5 +370,11 @@ func TestReloadConfigIfChanged(t *testing.T) {
 	_ = os.WriteFile(cfgPath, []byte(`{"jellyfin":{"url":"://bad","api_key":"k","username":"alice"}}`), 0o600)
 	if !reloadConfigIfChanged(context.Background(), cfgPath, urlsPath, "", wsCh, &wsConnected, st) {
 		t.Fatal("expected true on buildClient error during reload")
+	}
+
+	// Verify comma-separated usernames trim whitespace
+	trimmedCfg, err := ParseConfig([]byte(`{"jellyfin":{"url":"http://localhost:8096","api_key":"k","username":"alice, bob , "}}`))
+	if err != nil || len(trimmedCfg.Jellyfin.Usernames) != 2 || trimmedCfg.Jellyfin.Usernames[1] != "bob" {
+		t.Fatalf("unexpected trimmed usernames: %+v, %v", trimmedCfg.Jellyfin.Usernames, err)
 	}
 }

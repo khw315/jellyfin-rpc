@@ -11,7 +11,7 @@ import (
 )
 
 // Version is the current Jellyfin-RPC version (can be overridden at build time via -ldflags).
-var Version = "2.4.1"
+var Version = "2.4.2"
 
 // Sentinel errors matching the original Jellyfin-RPC error taxonomy.
 var (

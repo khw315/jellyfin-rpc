@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-05
+
+### Changed
+
+- Cached resolved artwork URLs in memory per media item to eliminate redundant Jellyfin image probes and `urls.json` disk reads on every WebSocket update and HTTP poll.
+- Switched `urls.json` cache writes to atomic temporary-file renames to prevent cache corruption if interrupted mid-write.
+
+### Fixed
+
+- Immediately clear Discord Rich Presence when switching playback to a blacklisted library or media type instead of leaving the previous activity stuck on Discord.
+- Trimmed whitespace around comma-separated `jellyfin.username` values (for example `"alice, bob"`) so all listed users match Jellyfin sessions reliably.
+- Validated 2xx HTTP responses and capped response body reads when probing Jellyfin Primary images and uploading artwork to Imgur, Catbox, and Litterbox.
+- Guarded image processing against malformed zero-dimension images before resizing.
+
+### Security
+
+- Added a 1 MiB frame size cap to the Discord IPC reader to prevent out-of-memory crashes from corrupted IPC frames.
+- Tightened generated `main.json` (which stores the Jellyfin API key) and `winsw.xml` file permissions to `0o600` (and config directory creation to `0o750`).
+
 ## [2.4.1] - 2026-11-29
 
 ### Changed
@@ -93,7 +112,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
 
-[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.1...HEAD
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.2...HEAD
+[2.4.2]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.1...v2.4.0
 [2.3.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.0...v2.3.1

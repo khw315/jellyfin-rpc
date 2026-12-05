@@ -111,6 +111,9 @@ func TestJellyfinHTTPClient(t *testing.T) {
 	if _, err := unauth.VirtualFolders(); err == nil {
 		t.Fatal("expected HTTP error on VirtualFolders")
 	}
+	if _, err := unauth.PrimaryImageURL([]string{"ok1"}); !errors.Is(err, ErrNoImage) {
+		t.Fatalf("expected ErrNoImage on HTTP 401 PrimaryImageURL, got %v", err)
+	}
 
 	badJSONSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`not-json`))
@@ -209,6 +212,71 @@ func TestImgurHostResolveAndUpload(t *testing.T) {
 	}
 	if _, err := lbHost.Resolve(sess); err == nil {
 		t.Fatal("expected litterbox ErrNoImage error")
+	}
+
+	// Non-2xx status codes on Imgur and Catbox must fail cleanly
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+	}))
+	defer errSrv.Close()
+	errImgur := &ImgurHost{Source: src, ClientID: "c", CachePath: filepath.Join(t.TempDir(), "ei.json"), Endpoint: errSrv.URL, HTTPClient: errSrv.Client()}
+	if _, err := errImgur.Resolve(sess); err == nil {
+		t.Fatal("expected Imgur HTTP 429 error")
+	}
+	errCatbox := &CatboxHost{Source: src, CachePath: filepath.Join(t.TempDir(), "ec.json"), Endpoint: errSrv.URL, HTTPClient: errSrv.Client()}
+	if _, err := errCatbox.Resolve(sess); err == nil {
+		t.Fatal("expected Catbox HTTP 429 error")
+	}
+}
+
+type countingImageHost struct {
+	calls int
+}
+
+func (h *countingImageHost) Resolve(s *Session) (string, error) {
+	h.calls++
+	return "https://img.example.com/" + s.ItemID + ".png", nil
+}
+
+func TestClientCachesImageURLPerItem(t *testing.T) {
+	pres := &mockPresence{}
+	host := &countingImageHost{}
+	c, err := NewClientBuilder().
+		URL("http://localhost:8096").
+		APIKey("k").
+		Username("alice").
+		ShowImages(true).
+		WithPresence(pres).
+		WithSource(&mockSource{}).
+		WithImageHost(host).
+		Build()
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	pos := int64(10_000_000)
+	run := int64(60_000_000)
+	makeSess := func(id, name string) []RawSession {
+		return []RawSession{{
+			UserName:       "alice",
+			NowPlayingItem: &NowPlayingItem{ID: id, Name: name, MediaType: MediaTypeMovie, RunTimeTicks: &run},
+			PlayState:      &PlayState{PositionTicks: &pos},
+		}}
+	}
+
+	if _, _, err := c.SetActivityFromSessions(makeSess("m1", "Matrix")); err != nil {
+		t.Fatalf("first call: %v", err)
+	}
+	if _, _, err := c.SetActivityFromSessions(makeSess("m1", "Matrix")); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+	if host.calls != 1 {
+		t.Fatalf("expected 1 image resolution for repeated item m1, got %d", host.calls)
+	}
+	if _, _, err := c.SetActivityFromSessions(makeSess("m2", "Inception")); err != nil {
+		t.Fatalf("item change call: %v", err)
+	}
+	if host.calls != 2 {
+		t.Fatalf("expected 2 image resolutions after switching to m2, got %d", host.calls)
 	}
 }
 

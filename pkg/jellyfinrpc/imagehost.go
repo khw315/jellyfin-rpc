@@ -99,8 +99,11 @@ func uploadMultipartImage(client *http.Client, endpoint, provider, filename stri
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("%s upload failed: HTTP %d", provider, resp.StatusCode)
+	}
 
-	resBytes, err := io.ReadAll(resp.Body)
+	resBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return "", err
 	}
@@ -166,13 +169,16 @@ func (h *ImgurHost) upload(s *Session) (string, error) {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("imgur upload failed: HTTP %d", resp.StatusCode)
+	}
 
 	var parsed struct {
 		Data struct {
 			Link string `json:"link"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&parsed); err != nil {
 		return "", err
 	}
 	if _, err := url.ParseRequestURI(parsed.Data.Link); err != nil {
@@ -315,7 +321,7 @@ func readJSONCache[T any](path string) ([]T, error) {
 
 func writeJSONCache[T any](path string, entries []T) error {
 	if dir := filepath.Dir(path); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return err
 		}
 	}
@@ -323,5 +329,13 @@ func writeJSONCache[T any](path string, entries []T) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

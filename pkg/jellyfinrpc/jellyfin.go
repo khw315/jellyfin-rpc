@@ -108,19 +108,23 @@ func (j *JellyfinHTTPClient) PrimaryImageURL(ids []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		body, readErr := io.ReadAll(resp.Body)
+		// Read at most 4 KiB to inspect error text without buffering multi-MB images into memory.
+		snippet, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		if readErr != nil {
 			return "", readErr
 		}
-		if !strings.Contains(string(body), "does not have an image of type Primary") {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			continue
+		}
+		if !strings.Contains(string(snippet), "does not have an image of type Primary") {
 			return imgURL, nil
 		}
 	}
 	return "", ErrNoImage
 }
 
-// DownloadImage downloads raw image bytes from Jellyfin.
+// DownloadImage downloads raw image bytes from Jellyfin (capped at 32 MiB).
 func (j *JellyfinHTTPClient) DownloadImage(imageURL string) ([]byte, error) {
 	resp, err := j.doGet(imageURL)
 	if err != nil {
@@ -130,5 +134,5 @@ func (j *JellyfinHTTPClient) DownloadImage(imageURL string) ([]byte, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("jellyfin image download returned HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 }

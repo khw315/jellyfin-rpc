@@ -68,6 +68,8 @@ type Client struct {
 	largeImageText   string
 	updateVersion    string
 	lastSnapshot     *activitySnapshot
+	lastImageItemID  string
+	lastImageURL     string
 	now              func() time.Time
 }
 
@@ -109,6 +111,8 @@ func (c *Client) Close() error { return c.presence.Close() }
 // ClearActivity clears any active Discord Rich Presence.
 func (c *Client) ClearActivity() error {
 	c.lastSnapshot = nil
+	c.lastImageItemID = ""
+	c.lastImageURL = ""
 	c.pausedSince = time.Time{}
 	return c.presence.ClearActivity()
 }
@@ -139,12 +143,18 @@ func (c *Client) SetActivityFromSessions(rawSessions []RawSession) (string, bool
 	if session == nil {
 		c.pausedSince = time.Time{}
 		c.lastSnapshot = nil
+		c.lastImageItemID = ""
+		c.lastImageURL = ""
 		return "", false, nil
 	}
 	if session.NowPlayingItem.MediaType == MediaTypeNone {
 		return "", false, ErrUnrecognizedMediaType
 	}
 	if c.blacklist.IsBlocked(&session.NowPlayingItem) {
+		c.pausedSince = time.Time{}
+		c.lastSnapshot = nil
+		c.lastImageItemID = ""
+		c.lastImageURL = ""
 		return "", false, ErrContentBlacklist
 	}
 
@@ -277,14 +287,22 @@ func (c *Client) resolveImageURL(s *Session) string {
 	if s.NowPlayingItem.MediaType == MediaTypeLiveTv {
 		return liveTVImageURL
 	}
+	if s.ItemID != "" && s.ItemID == c.lastImageItemID && c.lastImageURL != "" {
+		return c.lastImageURL
+	}
+	resolved := defaultImageURL
 	if c.imageHost != nil {
 		if u, err := c.imageHost.Resolve(s); err == nil && u != "" {
-			return u
+			resolved = u
 		} else if err != nil {
 			slog.Debug("Image host failed, using default image", "err", err)
 		}
 	}
-	return defaultImageURL
+	if s.ItemID != "" {
+		c.lastImageItemID = s.ItemID
+		c.lastImageURL = resolved
+	}
+	return resolved
 }
 
 func (c *Client) resolveButtons(s *Session) []discordipc.Button {

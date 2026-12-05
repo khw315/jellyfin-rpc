@@ -97,10 +97,10 @@ func (w *ConfigWizard) Run(configPath string, useExisting bool) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(configPath, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(configPath, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	fmt.Fprintf(w.out, "\nPlaced config at '%s'\n", configPath)

@@ -81,7 +81,7 @@ func (s *WindowsWinSWService) Install() error {
 </service>
 `, ServiceName, WindowsDisplay, s.info.BinPath, s.info.ConfigPath(), s.info.URLsPath())
 
-	if err := os.WriteFile(s.winswXMLPath(), []byte(xmlContent), 0o644); err != nil {
+	if err := os.WriteFile(s.winswXMLPath(), []byte(xmlContent), 0o600); err != nil {
 		return err
 	}
 

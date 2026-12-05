@@ -2,6 +2,7 @@ package imgproc
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/draw"
 	_ "image/gif"
@@ -51,6 +52,9 @@ func (p *Processor) Process(inputBytes []byte) ([]byte, error) {
 
 	bounds := img.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 {
+		return nil, errors.New("empty image dimensions")
+	}
 	size := max(width, height)
 	if p.opts.Size != nil && *p.opts.Size > 0 {
 		size = int(*p.opts.Size)

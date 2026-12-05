@@ -160,4 +160,8 @@ func TestClientErrorsAndReconnect(t *testing.T) {
 	if _, _, err := readFrame(bytes.NewReader([]byte{1, 0, 0, 0, 10, 0, 0, 0, 'a'})); err == nil {
 		t.Fatal("expected payload EOF")
 	}
+	// Oversized frame header (> maxFrameSize) must fail without allocating
+	if _, _, err := readFrame(bytes.NewReader([]byte{1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff})); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("expected frame too large error, got %v", err)
+	}
 }

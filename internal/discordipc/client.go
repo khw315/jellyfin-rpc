@@ -218,6 +218,8 @@ func writeFrame(w io.Writer, op uint32, payload []byte) error {
 	return err
 }
 
+const maxFrameSize = 1 << 20 // 1 MiB safety cap against corrupted IPC frames
+
 func readFrame(r io.Reader) (uint32, []byte, error) {
 	var header [8]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
@@ -225,6 +227,9 @@ func readFrame(r io.Reader) (uint32, []byte, error) {
 	}
 	op := binary.LittleEndian.Uint32(header[0:4])
 	length := binary.LittleEndian.Uint32(header[4:8])
+	if length > maxFrameSize {
+		return 0, nil, fmt.Errorf("discord ipc frame too large: %d bytes (max %d)", length, maxFrameSize)
+	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(r, payload); err != nil {
 		return 0, nil, err

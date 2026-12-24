@@ -88,12 +88,15 @@ func retryWithBackoff(ctx context.Context, action string, fn func() error) error
 	delay := time.Second
 	const maxDelay = 60 * time.Second
 	for attempt := 1; ; attempt++ {
-		slog.Info(fmt.Sprintf("Attempt %d: Trying to %s", attempt, action))
 		err := fn()
 		if err == nil {
 			return nil
 		}
-		slog.Error(err.Error())
+		if attempt == 1 {
+			slog.Warn(fmt.Sprintf("Unable to %s; retrying in background", action), "err", err)
+		} else {
+			slog.Debug(fmt.Sprintf("Retry %d to %s failed", attempt, action), "err", err, "retry_in", delay)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -280,7 +283,7 @@ func startWSWatcher(parent context.Context, conf Config, wsCh chan []jellyfinrpc
 	return cancel
 }
 
-func handleActivityResult(ctx context.Context, client *jellyfinrpc.Client, currentlyPlaying *string, activity string, err error) bool {
+func handleActivityResult(ctx context.Context, client *jellyfinrpc.Client, currentlyPlaying *string, jellyfinErrLogged *bool, activity string, err error) bool {
 	if err != nil {
 		if errors.Is(err, jellyfinrpc.ErrContentBlacklist) {
 			if *currentlyPlaying != "" {
@@ -291,12 +294,27 @@ func handleActivityResult(ctx context.Context, client *jellyfinrpc.Client, curre
 			slog.Debug(err.Error())
 			return true
 		}
-		slog.Error(err.Error())
-		if err := retryWithBackoff(ctx, "reconnect", client.Reconnect); err != nil {
+		if errors.Is(err, jellyfinrpc.ErrJellyfinRequest) {
+			if jellyfinErrLogged == nil || !*jellyfinErrLogged {
+				slog.Warn("Jellyfin API unreachable; retrying in background", "err", err)
+				if jellyfinErrLogged != nil {
+					*jellyfinErrLogged = true
+				}
+			} else {
+				slog.Debug("Jellyfin API still unreachable", "err", err)
+			}
+			return true
+		}
+		slog.Error("Discord IPC error; reconnecting", "err", err)
+		if err := retryWithBackoff(ctx, "reconnect to Discord", client.Reconnect); err != nil {
 			return false
 		}
-		slog.Info("Reconnected!")
+		slog.Info("Reconnected to Discord!")
 		return true
+	}
+	if jellyfinErrLogged != nil && *jellyfinErrLogged {
+		slog.Info("Jellyfin API reachable again")
+		*jellyfinErrLogged = false
 	}
 	if activity == "" && *currentlyPlaying != "" {
 		_ = client.ClearActivity()
@@ -310,12 +328,13 @@ func handleActivityResult(ctx context.Context, client *jellyfinrpc.Client, curre
 }
 
 type runtimeState struct {
-	conf             Config
-	client           *jellyfinrpc.Client
-	lastModTime      time.Time
-	currentAppID     string
-	currentlyPlaying string
-	wsCancel         context.CancelFunc
+	conf              Config
+	client            *jellyfinrpc.Client
+	lastModTime       time.Time
+	currentAppID      string
+	currentlyPlaying  string
+	jellyfinErrLogged bool
+	wsCancel          context.CancelFunc
 }
 
 func reloadConfigIfChanged(ctx context.Context, confPath, urlsPath, latestUpdate string, wsCh chan []jellyfinrpc.RawSession, wsConnected *atomic.Bool, st *runtimeState) bool {
@@ -443,7 +462,7 @@ func main() {
 	defer func() { state.wsCancel() }()
 
 	handleActivity := func(activity string, err error) bool {
-		return handleActivityResult(ctx, state.client, &state.currentlyPlaying, activity, err)
+		return handleActivityResult(ctx, state.client, &state.currentlyPlaying, &state.jellyfinErrLogged, activity, err)
 	}
 
 	for {

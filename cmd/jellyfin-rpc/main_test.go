@@ -19,10 +19,12 @@ import (
 	"github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc"
 )
 
-type stubPresence struct{}
+type stubPresence struct {
+	reconnects int
+}
 
 func (s *stubPresence) Connect() error                       { return nil }
-func (s *stubPresence) Reconnect() error                     { return nil }
+func (s *stubPresence) Reconnect() error                     { s.reconnects++; return nil }
 func (s *stubPresence) Close() error                         { return nil }
 func (s *stubPresence) ClearActivity() error                 { return nil }
 func (s *stubPresence) SetActivity(discordipc.Activity) error { return nil }
@@ -251,30 +253,44 @@ func TestParseArgsHandleActivityAndDispatchSubcommand(t *testing.T) {
 		t.Fatalf("unexpected parsed args: %+v", parsed)
 	}
 
+	pres := &stubPresence{}
 	c, err := jellyfinrpc.NewClientBuilder().
 		URL("http://localhost:8096").
 		APIKey("k").
 		Username("alice").
-		WithPresence(&stubPresence{}).
+		WithPresence(pres).
 		Build()
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
 	var playing string
-	if !handleActivityResult(context.Background(), c, &playing, "Watching Matrix", nil) || playing != "Watching Matrix" {
+	var jfErrLogged bool
+	if !handleActivityResult(context.Background(), c, &playing, &jfErrLogged, "Watching Matrix", nil) || playing != "Watching Matrix" {
 		t.Fatalf("playing = %q", playing)
 	}
-	if !handleActivityResult(context.Background(), c, &playing, "", jellyfinrpc.ErrContentBlacklist) || playing != "" {
+	if !handleActivityResult(context.Background(), c, &playing, &jfErrLogged, "", jellyfinrpc.ErrContentBlacklist) || playing != "" {
 		t.Fatalf("blacklist error should clear active playing and keep running, got playing=%q", playing)
 	}
-	if !handleActivityResult(context.Background(), c, &playing, "Watching Matrix", nil) || playing != "Watching Matrix" {
-		t.Fatalf("playing = %q", playing)
+	// Jellyfin HTTP errors must NOT reconnect Discord IPC and must deduplicate logs
+	if !handleActivityResult(context.Background(), c, &playing, &jfErrLogged, "", jellyfinrpc.ErrJellyfinRequest) || !jfErrLogged {
+		t.Fatal("expected jellyfin error to set jfErrLogged=true and keep running")
 	}
-	if !handleActivityResult(context.Background(), c, &playing, "", nil) || playing != "" {
+	if !handleActivityResult(context.Background(), c, &playing, &jfErrLogged, "", jellyfinrpc.ErrJellyfinRequest) {
+		t.Fatal("expected repeated jellyfin error to keep running")
+	}
+	if pres.reconnects != 0 {
+		t.Fatalf("expected 0 Discord reconnects on Jellyfin HTTP error, got %d", pres.reconnects)
+	}
+	// Recovery clears jfErrLogged
+	if !handleActivityResult(context.Background(), c, &playing, &jfErrLogged, "Watching Matrix", nil) || jfErrLogged || playing != "Watching Matrix" {
+		t.Fatalf("recovery failed: playing=%q jfErrLogged=%v", playing, jfErrLogged)
+	}
+	if !handleActivityResult(context.Background(), c, &playing, &jfErrLogged, "", nil) || playing != "" {
 		t.Fatalf("expected cleared playing, got %q", playing)
 	}
-	if !handleActivityResult(context.Background(), c, &playing, "", errors.New("transient")) {
-		t.Fatal("reconnectable error should keep running")
+	// Genuine Discord IPC error MUST trigger Reconnect()
+	if !handleActivityResult(context.Background(), c, &playing, &jfErrLogged, "", errors.New("broken pipe")) || pres.reconnects != 1 {
+		t.Fatalf("expected 1 Discord reconnect on IPC error, got %d", pres.reconnects)
 	}
 
 	dir := t.TempDir()

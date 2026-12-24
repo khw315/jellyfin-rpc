@@ -28,9 +28,11 @@ Project-specific instructions for agents working on `github.com/khw315/jellyfin-
   - **macOS**: `launchd` LaunchAgent (`~/Library/LaunchAgents/com.khw315.jellyfin-rpc.plist`) with Gatekeeper quarantine removal.
 
 ## CI/CD & Release Conventions
-- Workflows run on a single `ubuntu-latest` runner with parallel `CGO_ENABLED=0` cross-builds and Node 24 compatible action majors (`actions/checkout@v7`, `actions/setup-go@v7`, `actions/upload-artifact@v7`, `actions/cache@v6`). Pin third-party actions (e.g., `softprops/action-gh-release`, `SonarSource/*`) to full commit SHAs (`githubactions:S7637`) and declare `permissions: contents: write` on `release.yml`.
-- Compress Linux and Windows release binaries with `upx --best --lzma`; **never** run UPX on macOS (`darwin`) binaries (`CantPackException` / Gatekeeper issues).
-- Releases publish 6 static binaries (`jellyfin-rpc.exe`, `x86_64-linux`, `arm64-linux`, `arm32-linux`, `x86_64-darwin`, `arm64-darwin`) triggered by `release: [published]`. When cutting a release, bump `Version` in `pkg/jellyfinrpc/types.go`, update `CHANGELOG.md`, push the annotated `vX.Y.Z` tag, and publish the GitHub Release.
+- Workflows run on a single `ubuntu-latest` runner with parallel `CGO_ENABLED=0` cross-builds and Node 24 compatible action majors (`actions/checkout@v7`, `actions/setup-go@v7`, `actions/upload-artifact@v7`, `actions/cache@v6`). Pin third-party actions (e.g., `golangci/golangci-lint-action`, `softprops/action-gh-release`, `SonarSource/*`) to full commit SHAs (`githubactions:S7637`) and declare `permissions: contents: write` on release workflows.
+- `CI: Go Lint & Test` (`.github/workflows/golangci-lint.yml`) runs `go mod verify`, `go vet`, `go test -v -race`, and `golangci-lint` on every push/PR.
+- Compress Linux and Windows release binaries with `upx --lzma`; **never** run UPX on macOS (`darwin`) binaries (`CantPackException` / Gatekeeper issues).
+- `pkg/jellyfinrpc.Version` defaults to `"dev"` and is injected automatically via `-ldflags -X` from git tag `vX.Y.Z` (or `runtime/debug.ReadBuildInfo()` on `go install`) — **no manual version edits in `types.go` are needed**.
+- Tag-driven releases publish 6 raw binaries (`jellyfin-rpc.exe`, `x86_64-linux`, `arm64-linux`, `arm32-linux`, `x86_64-darwin`, `arm64-darwin`) plus `checksums.txt` and `CHANGELOG.md` notes: push `vX.Y.Z` for Stable (`release.yml`) or `vX.Y.Z-*` for Pre-Release (`prerelease.yml`).
 - Always pass `-R khw315/jellyfin-rpc` to `gh` commands so `gh` does not default to the archived upstream repository (`justradical/jellyfin-rpc`).
 - Group changes into atomic conventional commits.
 

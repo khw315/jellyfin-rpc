@@ -4,14 +4,33 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/khw315/jellyfin-rpc/internal/discordipc"
 )
 
-// Version is the current Jellyfin-RPC version (can be overridden at build time via -ldflags).
-var Version = "2.4.3"
+// Version is the current Jellyfin-RPC version.
+// Release builds inject it via -ldflags "-X github.com/khw315/jellyfin-rpc/pkg/jellyfinrpc.Version=X.Y.Z";
+// otherwise init() resolves it from Go module build info (e.g. go install ...@vX.Y.Z) or falls back to "dev".
+var Version = "dev"
+
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		Version = resolveBuildVersion(Version, info.Main.Version)
+	}
+}
+
+func resolveBuildVersion(current, modVersion string) string {
+	if current != "" && current != "dev" {
+		return current
+	}
+	if modVersion != "" && modVersion != "(devel)" {
+		return strings.TrimPrefix(modVersion, "v")
+	}
+	return "dev"
+}
 
 // Sentinel errors matching the original Jellyfin-RPC error taxonomy.
 var (

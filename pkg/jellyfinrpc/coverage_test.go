@@ -539,3 +539,20 @@ func TestClientImageFallbackAndEquivalentDiffs(t *testing.T) {
 		t.Fatal("expected identical paused snapshots to be equivalent")
 	}
 }
+
+func TestResolveBuildVersion(t *testing.T) {
+	cases := []struct {
+		current, mod, want string
+	}{
+		{"2.4.4", "v2.4.3", "2.4.4"},
+		{"dev", "v2.4.3", "2.4.3"},
+		{"", "v2.5.0-rc.1", "2.5.0-rc.1"},
+		{"dev", "(devel)", "dev"},
+		{"dev", "", "dev"},
+	}
+	for _, tc := range cases {
+		if got := resolveBuildVersion(tc.current, tc.mod); got != tc.want {
+			t.Errorf("resolveBuildVersion(%q, %q) = %q, want %q", tc.current, tc.mod, got, tc.want)
+		}
+	}
+}

@@ -204,11 +204,13 @@ func TestCheckLatestVersion(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	origURL, origPrefix := latestReleaseURL, releaseTagPrefix
+	origURL, origPrefix, origVer := latestReleaseURL, releaseTagPrefix, jellyfinrpc.Version
 	t.Cleanup(func() {
 		latestReleaseURL = origURL
 		releaseTagPrefix = origPrefix
+		jellyfinrpc.Version = origVer
 	})
+	jellyfinrpc.Version = "2.4.3"
 	latestReleaseURL = srv.URL + "/releases/latest"
 	releaseTagPrefix = srv.URL + "/releases/tag/"
 

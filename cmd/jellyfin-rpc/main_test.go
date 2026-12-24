@@ -68,6 +68,17 @@ func TestRetryWithBackoff(t *testing.T) {
 	if err := retryWithBackoff(ctx, "fail", func() error { return errors.New("boom") }); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
+	// Cover 2nd-attempt debug log and eventual success
+	attempts := 0
+	if err := retryWithBackoff(context.Background(), "recover", func() error {
+		attempts++
+		if attempts < 2 {
+			return errors.New("transient")
+		}
+		return nil
+	}); err != nil || attempts != 2 {
+		t.Fatalf("expected recovery on attempt 2, got attempts=%d err=%v", attempts, err)
+	}
 }
 
 func TestBuildClientAllOptions(t *testing.T) {

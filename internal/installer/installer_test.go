@@ -289,6 +289,10 @@ func TestConfigWizardAllBranches(t *testing.T) {
 	if got := wiz2.chooseStatusDisplayType(); got != "name" {
 		t.Fatalf("chooseStatusDisplayType = %q", got)
 	}
+	wizConfirm := NewConfigWizard(strings.NewReader("maybe\ny\n"), &out)
+	if !wizConfirm.Confirm("Proceed?", false) {
+		t.Fatal("expected Confirm to retry on invalid input and return true")
+	}
 	wiz3 := NewConfigWizard(strings.NewReader("n\n"), &out)
 	if imgur, catbox, images := wiz3.promptImages(); imgur != nil || catbox != nil || images != nil {
 		t.Fatalf("expected all nil when images disabled")

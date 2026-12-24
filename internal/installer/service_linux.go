@@ -62,7 +62,7 @@ func (s *SystemdUserService) StartExisting() (bool, error) {
 	if err := exec.Command(s.systemctlBin, "--user", "start", ServiceName+".service").Run(); err != nil {
 		return true, err
 	}
-	fmt.Fprintf(s.out, "Restarted systemd user service '%s.service'.\n", ServiceName)
+	_, _ = fmt.Fprintf(s.out, "Restarted systemd user service '%s.service'.\n", ServiceName)
 	return true, nil
 }
 
@@ -92,7 +92,7 @@ WantedBy=default.target
 	if err := exec.Command(s.systemctlBin, "--user", "enable", "--now", ServiceName+".service").Run(); err != nil {
 		return err
 	}
-	fmt.Fprintf(s.out, "Autostart set up via systemd user service '%s.service'.\n", ServiceName)
+	_, _ = fmt.Fprintf(s.out, "Autostart set up via systemd user service '%s.service'.\n", ServiceName)
 	return nil
 }
 
@@ -125,7 +125,7 @@ func (s *CrontabService) StartExisting() (bool, error) {
 	if err := cmd.Start(); err != nil {
 		return true, err
 	}
-	fmt.Fprintln(s.out, "Restarted Jellyfin-RPC in background.")
+	_, _ = fmt.Fprintln(s.out, "Restarted Jellyfin-RPC in background.")
 	return true, nil
 }
 
@@ -143,7 +143,7 @@ func (s *CrontabService) Install() error {
 	if err := exec.Command(s.info.BinPath).Start(); err != nil {
 		return err
 	}
-	fmt.Fprintln(s.out, "Registered @reboot crontab entry and started Jellyfin-RPC in background.")
+	_, _ = fmt.Fprintln(s.out, "Registered @reboot crontab entry and started Jellyfin-RPC in background.")
 	return nil
 }
 

@@ -61,7 +61,7 @@ func checkLatestVersion(lastNotified string) string {
 	if err != nil {
 		return ""
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	finalURL := resp.Request.URL.String()
 	if !strings.HasPrefix(finalURL, releaseTagPrefix) {

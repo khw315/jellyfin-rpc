@@ -47,7 +47,7 @@ func (s *MacOSLaunchdService) StartExisting() (bool, error) {
 	if err := exec.Command(launchctlBin, "bootstrap", s.domain(), s.plistPath()).Run(); err != nil {
 		return true, err
 	}
-	fmt.Fprintf(s.out, "Restarted macOS LaunchAgent '%s'.\n", MacOSLabel)
+	_, _ = fmt.Fprintf(s.out, "Restarted macOS LaunchAgent '%s'.\n", MacOSLabel)
 	return true, nil
 }
 
@@ -78,7 +78,7 @@ func (s *MacOSLaunchdService) Install() error {
 	if err := exec.Command(launchctlBin, "bootstrap", s.domain(), plist).Run(); err != nil {
 		return err
 	}
-	fmt.Fprintf(s.out, "Autostart set up via macOS LaunchAgent '%s'.\n", MacOSLabel)
+	_, _ = fmt.Fprintf(s.out, "Autostart set up via macOS LaunchAgent '%s'.\n", MacOSLabel)
 	return nil
 }
 

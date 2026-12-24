@@ -22,7 +22,7 @@ func maybeRunSubcommand(args []string) (bool, int) {
 
 	info, err := installer.Detect()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return true, 1
 	}
 	dl := &installer.HTTPDownloader{Out: os.Stdout}
@@ -45,7 +45,7 @@ func dispatchSubcommand(args []string, mgr *installer.Manager, stderr io.Writer)
 		fs.StringVar(&opts.Version, "version", "latest", "Release tag to install (default: latest)")
 		_ = fs.Parse(args[1:])
 		if err := mgr.Install(opts); err != nil {
-			fmt.Fprintf(stderr, "Install failed: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "Install failed: %v\n", err)
 			return true, 1
 		}
 		return true, 0
@@ -57,7 +57,7 @@ func dispatchSubcommand(args []string, mgr *installer.Manager, stderr io.Writer)
 		fs.BoolVar(&opts.NoService, "no-service", false, "Do not restart existing background service")
 		_ = fs.Parse(args[1:])
 		if err := mgr.Update(opts); err != nil {
-			fmt.Fprintf(stderr, "Update failed: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "Update failed: %v\n", err)
 			return true, 1
 		}
 		return true, 0
@@ -68,7 +68,7 @@ func dispatchSubcommand(args []string, mgr *installer.Manager, stderr io.Writer)
 		fs.BoolVar(&purge, "purge", false, "Also delete config directory (main.json & urls.json)")
 		_ = fs.Parse(args[1:])
 		if err := mgr.Uninstall(purge); err != nil {
-			fmt.Fprintf(stderr, "Uninstall failed: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "Uninstall failed: %v\n", err)
 			return true, 1
 		}
 		return true, 0

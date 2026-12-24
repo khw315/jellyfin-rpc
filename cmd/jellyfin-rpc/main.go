@@ -391,7 +391,7 @@ func main() {
 		var err error
 		confPath, err = getConfigPath()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "default config path couldn't be determined: %v\n", err)
+			_, _ = fmt.Fprintf(os.Stderr, "default config path couldn't be determined: %v\n", err)
 			os.Exit(1)
 		}
 	}

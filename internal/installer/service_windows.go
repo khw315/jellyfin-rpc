@@ -53,7 +53,7 @@ func (s *WindowsWinSWService) StartExisting() (bool, error) {
 	if err := cmd.Run(); err != nil {
 		return true, err
 	}
-	fmt.Fprintf(s.out, "Restarted Windows Service '%s' (%s).\n", WindowsDisplay, ServiceName)
+	_, _ = fmt.Fprintf(s.out, "Restarted Windows Service '%s' (%s).\n", WindowsDisplay, ServiceName)
 	return true, nil
 }
 
@@ -62,7 +62,7 @@ func (s *WindowsWinSWService) Install() error {
 		fmt.Sprintf("Unregister-ScheduledTask -TaskName '%s' -Confirm:$false -ErrorAction SilentlyContinue", WindowsDisplay)).Run()
 
 	if _, err := os.Stat(s.winswPath()); err == nil {
-		fmt.Fprintln(s.out, "Removing existing Jellyfin-RPC Windows Service (may prompt for administrator)...")
+		_, _ = fmt.Fprintln(s.out, "Removing existing Jellyfin-RPC Windows Service (may prompt for administrator)...")
 		_ = exec.Command(s.winswPath(), "stop").Run()
 		_ = exec.Command(s.winswPath(), "uninstall").Run()
 	}
@@ -89,7 +89,7 @@ func (s *WindowsWinSWService) Install() error {
 		return err
 	}
 
-	fmt.Fprintln(s.out, "Installing and starting Windows Service (administrator prompt may appear)...")
+	_, _ = fmt.Fprintln(s.out, "Installing and starting Windows Service (administrator prompt may appear)...")
 	installCmd := exec.Command(s.winswPath(), "install")
 	installCmd.Stdout, installCmd.Stderr = s.out, s.out
 	if err := installCmd.Run(); err != nil {
@@ -100,7 +100,7 @@ func (s *WindowsWinSWService) Install() error {
 	if err := startCmd.Run(); err != nil {
 		return err
 	}
-	fmt.Fprintf(s.out, "Windows Service '%s' (%s) installed and started.\n", WindowsDisplay, ServiceName)
+	_, _ = fmt.Fprintf(s.out, "Windows Service '%s' (%s) installed and started.\n", WindowsDisplay, ServiceName)
 	return nil
 }
 

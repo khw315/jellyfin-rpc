@@ -69,7 +69,7 @@ func (j *JellyfinHTTPClient) Sessions() ([]RawSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("jellyfin /Sessions returned HTTP %d", resp.StatusCode)
 	}
@@ -86,7 +86,7 @@ func (j *JellyfinHTTPClient) VirtualFolders() ([]VirtualFolder, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("jellyfin /Library/VirtualFolders returned HTTP %d", resp.StatusCode)
 	}
@@ -110,7 +110,7 @@ func (j *JellyfinHTTPClient) PrimaryImageURL(ids []string) (string, error) {
 		}
 		// Read at most 4 KiB to inspect error text without buffering multi-MB images into memory.
 		snippet, readErr := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return "", readErr
 		}
@@ -130,7 +130,7 @@ func (j *JellyfinHTTPClient) DownloadImage(imageURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("jellyfin image download returned HTTP %d", resp.StatusCode)
 	}

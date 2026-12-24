@@ -36,7 +36,7 @@ func TestWebSocketWatcherReceivesSessionsAndRepliesKeepAlive(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() { _ = conn.CloseNow() }()
 
 		ctx := r.Context()
 		_, msg, err := conn.Read(ctx)

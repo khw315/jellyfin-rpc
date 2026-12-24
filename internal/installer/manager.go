@@ -49,7 +49,7 @@ func (m *Manager) Install(opts InstallOptions) error {
 			if err := m.dl.Download(url, m.info.ConfigPath(), false); err != nil {
 				return err
 			}
-			fmt.Fprintf(m.out, "Created example config at %s\n", m.info.ConfigPath())
+			_, _ = fmt.Fprintf(m.out, "Created example config at %s\n", m.info.ConfigPath())
 		}
 	} else {
 		if err := m.wizard.Run(m.info.ConfigPath(), opts.UseExistingConfig); err != nil {
@@ -70,7 +70,7 @@ func (m *Manager) Install(opts InstallOptions) error {
 			}
 		}
 	}
-	fmt.Fprintln(m.out, "Installation complete!")
+	_, _ = fmt.Fprintln(m.out, "Installation complete!")
 	return nil
 }
 
@@ -93,7 +93,7 @@ func (m *Manager) ensureBinaryInstalled(version string) error {
 }
 
 func (m *Manager) Update(opts UpdateOptions) error {
-	fmt.Fprintln(m.out, "Updating Jellyfin-RPC...")
+	_, _ = fmt.Fprintln(m.out, "Updating Jellyfin-RPC...")
 	_ = m.svc.Stop()
 	if err := m.dl.Download(m.assetURL(opts.Version), m.info.BinPath, m.info.OS != "windows"); err != nil {
 		return err
@@ -104,10 +104,10 @@ func (m *Manager) Update(opts UpdateOptions) error {
 			return err
 		}
 		if !restarted {
-			fmt.Fprintln(m.out, "Binary updated (no registered background service found to restart).")
+			_, _ = fmt.Fprintln(m.out, "Binary updated (no registered background service found to restart).")
 		}
 	}
-	fmt.Fprintln(m.out, "Update complete!")
+	_, _ = fmt.Fprintln(m.out, "Update complete!")
 	return nil
 }
 
@@ -119,9 +119,9 @@ func (m *Manager) Uninstall(purge bool) error {
 	_ = os.Remove(m.info.BinPath + ".old")
 	if purge {
 		_ = os.RemoveAll(m.info.ConfigDir)
-		fmt.Fprintln(m.out, "Uninstall complete! Config purged.")
+		_, _ = fmt.Fprintln(m.out, "Uninstall complete! Config purged.")
 	} else {
-		fmt.Fprintf(m.out, "Uninstall complete! Config kept at %s\n", m.info.ConfigDir)
+		_, _ = fmt.Fprintf(m.out, "Uninstall complete! Config kept at %s\n", m.info.ConfigDir)
 	}
 	return nil
 }

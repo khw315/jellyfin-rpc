@@ -21,7 +21,7 @@ func NewConfigWizard(in io.Reader, out io.Writer) *ConfigWizard {
 }
 
 func (w *ConfigWizard) prompt(msg string) string {
-	fmt.Fprint(w.out, msg)
+	_, _ = fmt.Fprint(w.out, msg)
 	line, _ := w.in.ReadString('\n')
 	return strings.TrimSpace(line)
 }

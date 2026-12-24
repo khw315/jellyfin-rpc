@@ -30,7 +30,7 @@ func (d *HTTPDownloader) Download(url, dest string, executable bool) error {
 	_ = os.Remove(oldPath)
 
 	if d.Out != nil {
-		fmt.Fprintf(d.Out, "Downloading %s -> %s\n", url, dest)
+		_, _ = fmt.Fprintf(d.Out, "Downloading %s -> %s\n", url, dest)
 	}
 
 	client := d.Client
@@ -47,7 +47,7 @@ func (d *HTTPDownloader) Download(url, dest string, executable bool) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("download %s failed: HTTP %d", url, resp.StatusCode)
 	}

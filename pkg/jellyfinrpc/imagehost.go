@@ -98,7 +98,7 @@ func uploadMultipartImage(client *http.Client, endpoint, provider, filename stri
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("%s upload failed: HTTP %d", provider, resp.StatusCode)
 	}
@@ -168,7 +168,7 @@ func (h *ImgurHost) upload(s *Session) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", fmt.Errorf("imgur upload failed: HTTP %d", resp.StatusCode)
 	}

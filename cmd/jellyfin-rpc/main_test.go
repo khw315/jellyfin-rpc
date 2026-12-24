@@ -159,7 +159,7 @@ func TestStartWSWatcherAndRunCheck(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.CloseNow()
+			defer func() { _ = conn.CloseNow() }()
 			_, _, _ = conn.Read(r.Context()) // SessionsStart
 			_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"MessageType":"Sessions","Data":[{"UserName":"alice"}]}`))
 			time.Sleep(50 * time.Millisecond)

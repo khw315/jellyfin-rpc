@@ -25,7 +25,7 @@ func TestOpenSocketAndCandidateDirsUnix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("net.Listen unix: %v", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 
 	go func() {
 		if c, err := ln.Accept(); err == nil {

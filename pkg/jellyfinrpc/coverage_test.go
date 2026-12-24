@@ -22,7 +22,15 @@ import (
 
 type failingSource struct {
 	mockSource
-	foldersErr error
+	sessionsErr error
+	foldersErr  error
+}
+
+func (f *failingSource) Sessions() ([]RawSession, error) {
+	if f.sessionsErr != nil {
+		return nil, f.sessionsErr
+	}
+	return f.mockSource.Sessions()
 }
 
 func (f *failingSource) VirtualFolders() ([]VirtualFolder, error) {
@@ -460,8 +468,19 @@ func TestWebSocketWatcherProbeAndSchemes(t *testing.T) {
 	}
 
 	srv.Close()
-	if err := watcher.Probe(context.Background()); err == nil {
+	err = watcher.Probe(context.Background())
+	if err == nil {
 		t.Fatal("expected Probe to fail on closed server")
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("Probe error leaked api_key: %v", err)
+	}
+
+	// Verify Client.SetActivity wraps Jellyfin session errors with ErrJellyfinRequest
+	failSrc := &failingSource{sessionsErr: errors.New("connection refused")}
+	cFail, _ := NewClientBuilder().URL("http://localhost:8096").APIKey("k").Username("alice").WithPresence(&mockPresence{}).WithSource(failSrc).Build()
+	if _, err := cFail.SetActivity(); !errors.Is(err, ErrJellyfinRequest) {
+		t.Fatalf("expected ErrJellyfinRequest, got %v", err)
 	}
 
 	// Cover WebSocketWatcher.Run reconnect/backoff cancellation path

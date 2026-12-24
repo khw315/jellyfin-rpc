@@ -22,6 +22,7 @@ type wsEnvelope struct {
 // WebSocketWatcher subscribes to Jellyfin's /socket endpoint for real-time Sessions updates.
 type WebSocketWatcher struct {
 	wsURL      string
+	apiKey     string
 	headers    http.Header
 	httpClient *http.Client
 }
@@ -61,9 +62,24 @@ func NewWebSocketWatcher(rawURL, apiKey string, selfSigned bool) (*WebSocketWatc
 
 	return &WebSocketWatcher{
 		wsURL:      wsEndpoint.String(),
+		apiKey:     apiKey,
 		headers:    headers,
 		httpClient: &http.Client{Transport: transport},
 	}, nil
+}
+
+func (w *WebSocketWatcher) redactErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if w.apiKey != "" {
+		msg = strings.ReplaceAll(msg, w.apiKey, "[REDACTED]")
+		if escaped := url.QueryEscape(w.apiKey); escaped != w.apiKey {
+			msg = strings.ReplaceAll(msg, escaped, "[REDACTED]")
+		}
+	}
+	return msg
 }
 
 func (w *WebSocketWatcher) dialOptions() *websocket.DialOptions {
@@ -79,7 +95,7 @@ func (w *WebSocketWatcher) Probe(ctx context.Context) error {
 	defer cancel()
 	conn, _, err := websocket.Dial(probeCtx, w.wsURL, w.dialOptions())
 	if err != nil {
-		return err
+		return fmt.Errorf("%s", w.redactErr(err))
 	}
 	_ = conn.CloseNow()
 	return nil
@@ -90,6 +106,7 @@ func (w *WebSocketWatcher) Probe(ctx context.Context) error {
 func (w *WebSocketWatcher) Run(ctx context.Context, onSessions func([]RawSession), onState func(connected bool)) {
 	delay := 2 * time.Second
 	const maxDelay = 60 * time.Second
+	disconnectedLogged := false
 
 	for {
 		if ctx.Err() != nil {
@@ -98,6 +115,7 @@ func (w *WebSocketWatcher) Run(ctx context.Context, onSessions func([]RawSession
 		err := w.runOnce(ctx, onSessions, func(connected bool) {
 			if connected {
 				delay = 2 * time.Second
+				disconnectedLogged = false
 			}
 			if onState != nil {
 				onState(connected)
@@ -106,7 +124,13 @@ func (w *WebSocketWatcher) Run(ctx context.Context, onSessions func([]RawSession
 		if ctx.Err() != nil {
 			return
 		}
-		slog.Warn("Jellyfin WebSocket disconnected; falling back to HTTP polling while reconnecting", "err", err, "retry_in", delay)
+		redacted := w.redactErr(err)
+		if !disconnectedLogged {
+			slog.Warn("Jellyfin WebSocket disconnected; falling back to HTTP polling while reconnecting", "err", redacted, "retry_in", delay)
+			disconnectedLogged = true
+		} else {
+			slog.Debug("Jellyfin WebSocket reconnect attempt failed", "err", redacted, "retry_in", delay)
+		}
 		select {
 		case <-ctx.Done():
 			return

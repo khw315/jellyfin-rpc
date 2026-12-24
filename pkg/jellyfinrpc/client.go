@@ -128,7 +128,7 @@ func (c *Client) SetUpdateVersion(v string) { c.updateVersion = v }
 func (c *Client) SetActivity() (string, error) {
 	rawSessions, err := c.source.Sessions()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrJellyfinRequest, err)
 	}
 	summary, _, err := c.SetActivityFromSessions(rawSessions)
 	return summary, err

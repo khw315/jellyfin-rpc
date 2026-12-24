@@ -19,6 +19,7 @@ var (
 	ErrContentBlacklist      = errors.New("content is blacklisted")
 	ErrMissingRequiredValues = errors.New("missing required values to build client")
 	ErrNoImage               = errors.New("media does not have an image")
+	ErrJellyfinRequest       = errors.New("jellyfin request failed")
 )
 
 // MediaType represents the type of currently playing Jellyfin content.

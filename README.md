@@ -1,11 +1,11 @@
 # Jellyfin-RPC
 
 [![License](https://img.shields.io/github/license/khw315/jellyfin-rpc?color=purple)](./LICENSE)
-[![Go Version](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](./go.mod)
+[![Go Version](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)](./go.mod)
 [![Latest Release](https://img.shields.io/github/v/release/khw315/jellyfin-rpc)](https://github.com/khw315/jellyfin-rpc/releases/latest)
 
 > [!NOTE]
-> This repository is a **Go 1.27.4** rewrite of the archived upstream project [JustRadical/jellyfin-rpc](https://github.com/JustRadical/jellyfin-rpc), preserving 100% feature and configuration compatibility with the original Rust implementation.
+> This repository is a **Go 1.27.5** rewrite of the archived upstream project [JustRadical/jellyfin-rpc](https://github.com/JustRadical/jellyfin-rpc), preserving 100% feature and configuration compatibility with the original Rust implementation.
 
 Display what you are currently watching or listening to on **Jellyfin** as your **Discord Rich Presence** status. Jellyfin-RPC polls the Jellyfin API directly, so it can run on your desktop alongside Discord with zero Jellyfin server plugins required.
 
@@ -70,7 +70,7 @@ Default config locations:
 
 ## Development
 
-Requires **Go 1.27.4+**:
+Requires **Go 1.27.5+**:
 
 ```bash
 go vet ./...

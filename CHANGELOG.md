@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.4] - 2026-12-24
+
+### Changed
+
+- Upgraded Go toolchain to `1.27.5` and updated dependencies (`github.com/coder/websocket` `v1.8.17`, `golang.org/x/image` `v0.49.0`).
+- Automated `Version` resolution via build-time `-ldflags` injection and `runtime/debug.ReadBuildInfo()` fallback (`go install ...@vX.Y.Z`), defaulting local source builds to `"dev"`.
+- Switched GitHub Release builds to tag-driven Stable (`vX.Y.Z`) and Pre-Release (`vX.Y.Z-*`) workflows with `checksums.txt` and automatic `CHANGELOG.md` release notes extraction, plus `golangci-lint` CI on pushes and pull requests.
+
+### Fixed
+
+- Resolved `errcheck` issues across `cmd/`, `internal/`, and `pkg/` and scoped release workflow `contents: write` permissions to publish jobs only.
+
 ## [2.4.3] - 2026-12-24
 
 ### Changed
@@ -128,7 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
 
-[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.3...HEAD
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.4...HEAD
+[2.4.4]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.3...v2.4.4
 [2.4.3]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.2...v2.4.3
 [2.4.2]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.0...v2.4.1

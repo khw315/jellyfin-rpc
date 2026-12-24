@@ -78,6 +78,10 @@ func (s *WindowsWinSWService) Install() error {
     <executable>%s</executable>
     <arguments>-c "%s" -i "%s"</arguments>
     <onfailure action="restart" delay="10 sec"/>
+    <log mode="roll-by-size">
+        <sizeThreshold>5120</sizeThreshold>
+        <keepFiles>3</keepFiles>
+    </log>
 </service>
 `, ServiceName, WindowsDisplay, s.info.BinPath, s.info.ConfigPath(), s.info.URLsPath())
 

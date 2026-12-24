@@ -19,5 +19,5 @@ func openSocket() (io.ReadWriteCloser, error) {
 		}
 		lastErr = err
 	}
-	return nil, fmt.Errorf("could not connect to any discord-ipc pipe: %w", lastErr)
+	return nil, fmt.Errorf("could not connect to any discord-ipc pipe (0..9): %w", lastErr)
 }

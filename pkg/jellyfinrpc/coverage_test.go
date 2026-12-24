@@ -487,6 +487,18 @@ func TestWebSocketWatcherProbeAndSchemes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	watcher.Run(ctx, nil, nil)
+
+	// Cover redactErr with nil and URL-escaped special characters
+	wSpecial, err := NewWebSocketWatcher("http://127.0.0.1:1", "tok+en/1=2", false)
+	if err != nil {
+		t.Fatalf("NewWebSocketWatcher(special): %v", err)
+	}
+	if wSpecial.redactErr(nil) != "" {
+		t.Fatal("expected empty string for nil error")
+	}
+	if got := wSpecial.redactErr(errors.New("url?api_key=tok%2Ben%2F1%3D2")); strings.Contains(got, "tok") {
+		t.Fatalf("escaped apiKey was not redacted: %q", got)
+	}
 }
 
 func TestClientImageFallbackAndEquivalentDiffs(t *testing.T) {

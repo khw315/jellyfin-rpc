@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.3] - 2026-12-24
+
+### Changed
+
+- Deduplicated offline retry logging across Discord IPC reconnects, Jellyfin WebSocket reconnects, and Jellyfin HTTP polling so prolonged outages log a single warning instead of spamming hundreds of kilobytes.
+- Configured WinSW Windows service logs with size-based rotation (`5 MB` per file, keeping 3 rotated backups) to prevent unbounded log growth.
+- Clarified Windows Discord IPC connection errors to report `discord-ipc-0..9` instead of only the final pipe index.
+
+### Fixed
+
+- Separated Jellyfin HTTP request errors (`ErrJellyfinRequest`) from Discord IPC errors so temporary Jellyfin server or LAN outages no longer tear down and reconnect a healthy Discord Rich Presence connection.
+
+### Security
+
+- Redacted the Jellyfin `api_key` (raw and URL-escaped forms) from WebSocket dial errors and disconnect logs.
+
 ## [2.4.2] - 2026-12-05
 
 ### Changed
@@ -112,7 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Legacy Rust workspace (`Cargo.toml`, `Cargo.lock`, `jellyfin-rpc/`, `jellyfin-rpc-cli/`).
 
-[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.2...HEAD
+[unreleased]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.3...HEAD
+[2.4.3]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.2...v2.4.3
 [2.4.2]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.1...v2.4.2
 [2.4.1]: https://github.com/khw315/jellyfin-rpc/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/khw315/jellyfin-rpc/compare/v2.3.1...v2.4.0
